@@ -1,0 +1,188 @@
+import Clutter from "gi://Clutter";
+import GObject from "gi://GObject";
+import St from "gi://St";
+
+import * as Main from "resource:///org/gnome/shell/ui/main.js";
+import * as PanelMenu from "resource:///org/gnome/shell/ui/panelMenu.js";
+import * as PopupMenu from "resource:///org/gnome/shell/ui/popupMenu.js";
+
+import { buildMenuModel } from "./menu-model.js";
+
+export class AppsLayoutIndicator extends PanelMenu.Button {
+    static {
+        GObject.registerClass(this);
+    }
+
+    constructor(callbacks) {
+        super(0.5, "Apps Layout");
+
+        this._callbacks = callbacks;
+        this._environmentLabel = "";
+        this._layouts = [];
+        this._defaultLayout = null;
+
+        const icon = new St.Icon({
+            icon_name: "view-grid-symbolic",
+            style_class: "system-status-icon",
+        });
+        this.add_child(icon);
+
+        this.menu.connect("open-state-changed", (_menu, open) => {
+            if (open) {
+                this._refreshState();
+            }
+        });
+    }
+
+    setState({ environmentLabel, layouts, defaultLayout }) {
+        this._environmentLabel = environmentLabel;
+        this._layouts = layouts;
+        this._defaultLayout = defaultLayout;
+        this._rebuildMenu();
+    }
+
+    _rebuildMenu() {
+        this.menu.removeAll();
+
+        const model = buildMenuModel({
+            environmentLabel: this._environmentLabel,
+            layouts: this._layouts,
+            defaultLayout: this._defaultLayout,
+        });
+
+        for (const item of model) {
+            switch (item.type) {
+                case "label":
+                    this._addLabelItem(item.text);
+                    break;
+                case "separator":
+                    this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                    break;
+                case "action":
+                    this._addActionItem(item);
+                    break;
+                case "layouts":
+                    this._addLayoutsMenu(item.layouts, item.defaultLayout);
+                    break;
+                case "captureAs":
+                    this._addCaptureAsMenu();
+                    break;
+            }
+        }
+    }
+
+    _addLabelItem(text) {
+        const item = new PopupMenu.PopupMenuItem(text);
+        item.setSensitive(false);
+        this.menu.addMenuItem(item);
+    }
+
+    _addActionItem(item) {
+        const action = this.menu.addAction(item.label, () => {
+            switch (item.id) {
+                case "launchApps":
+                    this._invoke(() => this._callbacks.launchApps());
+                    break;
+                case "refreshState":
+                    this._invoke(() => this._callbacks.refreshState());
+                    this._refreshState();
+                    break;
+                case "restoreDefault":
+                    this._invoke(() => this._callbacks.restoreDefault());
+                    break;
+                case "captureDefault":
+                    this._invoke(() => this._callbacks.captureDefault());
+                    this._refreshState();
+                    break;
+            }
+        });
+
+        if (typeof item.sensitive === "boolean") {
+            action.setSensitive(item.sensitive);
+        }
+    }
+
+    _addLayoutsMenu(layouts, defaultLayout) {
+        const layoutsSubMenu = new PopupMenu.PopupSubMenuMenuItem("Layouts");
+        if (layouts.length === 0) {
+            const emptyItem = new PopupMenu.PopupMenuItem("No layouts saved");
+            emptyItem.setSensitive(false);
+            layoutsSubMenu.menu.addMenuItem(emptyItem);
+        } else {
+            for (const layoutName of layouts) {
+                const label = layoutName === defaultLayout ? `${layoutName} (default)` : layoutName;
+                layoutsSubMenu.menu.addAction(label, () => {
+                    this._invoke(() => this._callbacks.restoreNamed(layoutName));
+                });
+            }
+        }
+
+        this.menu.addMenuItem(layoutsSubMenu);
+    }
+
+    _addCaptureAsMenu() {
+        const captureAs = new PopupMenu.PopupSubMenuMenuItem("Capture As...");
+        const entryItem = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false });
+        const row = new St.BoxLayout({
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: "apps-layout-capture-row",
+        });
+        const entry = new St.Entry({
+            hint_text: "Layout name",
+            text: "",
+            style_class: "apps-layout-entry",
+            x_expand: true,
+            can_focus: true,
+        });
+        row.add_child(entry);
+
+        const saveButton = new St.Button({
+            label: "Save",
+            style_class: "button",
+            can_focus: true,
+        });
+        row.add_child(saveButton);
+
+        entryItem.add_child(row);
+        captureAs.menu.addMenuItem(entryItem);
+
+        const submit = () => {
+            const layoutName = entry.get_text().trim();
+            if (!layoutName) {
+                return;
+            }
+
+            this._invoke(() => this._callbacks.captureNamed(layoutName));
+            entry.set_text("");
+            captureAs.menu.close();
+            this._refreshState();
+        };
+
+        saveButton.connect("clicked", submit);
+        entry.clutter_text.connect("activate", submit);
+
+        this.menu.addMenuItem(captureAs);
+    }
+
+    _refreshState() {
+        const state = this._callbacks.getMenuState();
+        this.setState(state);
+    }
+
+    _invoke(callback) {
+        try {
+            callback();
+        } catch (error) {
+            logError(error, "Apps Layout panel action failed");
+        }
+    }
+
+    destroy() {
+        super.destroy();
+    }
+}
+
+export function addIndicator(indicator) {
+    Main.panel.addToStatusArea("apps-layout", indicator);
+}

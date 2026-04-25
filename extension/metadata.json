@@ -1,0 +1,6 @@
+{
+  "uuid": "apps-layout@louisroche.dev",
+  "name": "Apps Layout",
+  "description": "Capture and restore app-based layouts with GNOME-native window state.",
+  "shell-version": ["49"]
+}
