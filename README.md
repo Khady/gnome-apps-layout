@@ -62,10 +62,13 @@ The panel icon is the primary UI. It shows:
 - `Refresh`
 - `Capture as Default`
 - `Capture As...`
+- `Add Focused Window To...`
 - `Restore Default`
 - a `Layouts` submenu for named layouts in the current environment
 
 Use `Refresh` after monitors are added or removed to force the extension to re-read the current environment without changing any saved layout JSON.
+
+Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
 Every restore now logs a restore ID plus structured window state to the GNOME Shell journal. For a live view while reproducing:
 

@@ -18,3 +18,18 @@ test("buildMenuModel includes a manual refresh action without persistence side e
         ["launchApps", "refreshState", "separator"],
     );
 });
+
+test("buildMenuModel exposes focused-window capture targets", () => {
+    const model = buildMenuModel({
+        environmentLabel: "Monitor 1",
+        layouts: ["default", "work"],
+        defaultLayout: "work",
+    });
+
+    const captureFocusedWindow = model.find((item) => item.type === "captureFocusedWindow");
+    assert.deepEqual(captureFocusedWindow, {
+        type: "captureFocusedWindow",
+        layouts: ["default", "work"],
+        defaultLayout: "work",
+    });
+});

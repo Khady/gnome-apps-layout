@@ -69,6 +69,12 @@ export function saveNamedLayout(store, environment, layoutName, apps, setAsDefau
     }
 }
 
+export function updateNamedLayoutApp(store, environmentKey, layoutName, appClass, entry) {
+    const layout = getNamedLayout(store, environmentKey, layoutName);
+    layout.apps[appClass] = entry;
+    layout.updatedAt = new Date().toISOString();
+}
+
 export function getLayoutNames(store, environmentKey) {
     const environmentEntry = store.environments[environmentKey];
     if (!environmentEntry) {

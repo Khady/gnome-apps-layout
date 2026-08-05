@@ -73,6 +73,36 @@ function getRestoreState(window) {
     };
 }
 
+function getLayoutEntry(info) {
+    return {
+        rect: info.rect,
+        maximizeHorizontally: info.maximizeHorizontally,
+        maximizeVertically: info.maximizeVertically,
+        workspace: info.workspace,
+        monitor: info.monitor,
+    };
+}
+
+function getFocusedWindow() {
+    const display = global.display;
+    const focusedWindow = typeof display.get_focus_window === "function"
+        ? display.get_focus_window()
+        : display.focus_window;
+
+    if (focusedWindow && !focusedWindow.skip_taskbar) {
+        return focusedWindow;
+    }
+
+    for (const actor of getWindowActors()) {
+        const window = getMetaWindow(actor);
+        if (window && !window.skip_taskbar && window.has_focus()) {
+            return window;
+        }
+    }
+
+    return null;
+}
+
 function isRestoreDebugEnabled() {
     return GLib.file_test(RESTORE_DEBUG_FLAG_PATH, GLib.FileTest.EXISTS);
 }
@@ -138,16 +168,27 @@ export function captureCurrentLayout() {
             continue;
         }
 
-        layout[appClass] = {
-            rect: selected.rect,
-            maximizeHorizontally: selected.maximizeHorizontally,
-            maximizeVertically: selected.maximizeVertically,
-            workspace: selected.workspace,
-            monitor: selected.monitor,
-        };
+        layout[appClass] = getLayoutEntry(selected);
     }
 
     return layout;
+}
+
+export function captureFocusedWindow() {
+    const window = getFocusedWindow();
+    if (!window) {
+        throw new Error("No focused window is available to capture.");
+    }
+
+    const info = getWindowInfo(window);
+    if (!info) {
+        throw new Error("The focused window has no application class and cannot be captured.");
+    }
+
+    return {
+        appClass: info.appClass,
+        entry: getLayoutEntry(info),
+    };
 }
 
 export function restoreLayout(layout) {

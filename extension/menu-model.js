@@ -42,5 +42,10 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout }) {
         {
             type: "captureAs",
         },
+        {
+            type: "captureFocusedWindow",
+            layouts,
+            defaultLayout,
+        },
     ];
 }

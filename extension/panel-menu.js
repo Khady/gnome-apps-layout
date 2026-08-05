@@ -67,6 +67,9 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 case "captureAs":
                     this._addCaptureAsMenu();
                     break;
+                case "captureFocusedWindow":
+                    this._addCaptureFocusedWindowMenu(item.layouts, item.defaultLayout);
+                    break;
             }
         }
     }
@@ -165,6 +168,45 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(captureAs);
     }
 
+    _addCaptureFocusedWindowMenu(layouts, defaultLayout) {
+        const captureWindow = new PopupMenu.PopupSubMenuMenuItem("Add Focused Window To...");
+
+        if (layouts.length === 0) {
+            const emptyItem = new PopupMenu.PopupMenuItem("No layouts saved");
+            emptyItem.setSensitive(false);
+            captureWindow.menu.addMenuItem(emptyItem);
+            this.menu.addMenuItem(captureWindow);
+            return;
+        }
+
+        if (defaultLayout) {
+            captureWindow.menu.addAction(`Default (${defaultLayout})`, () => {
+                this._captureFocusedWindowTo(defaultLayout);
+            });
+
+            if (layouts.some((layoutName) => layoutName !== defaultLayout)) {
+                captureWindow.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            }
+        }
+
+        for (const layoutName of layouts) {
+            if (layoutName === defaultLayout) {
+                continue;
+            }
+
+            captureWindow.menu.addAction(layoutName, () => {
+                this._captureFocusedWindowTo(layoutName);
+            });
+        }
+
+        this.menu.addMenuItem(captureWindow);
+    }
+
+    _captureFocusedWindowTo(layoutName) {
+        this._invoke(() => this._callbacks.captureFocusedToNamed(layoutName));
+        this._refreshState();
+    }
+
     _refreshState() {
         const state = this._callbacks.getMenuState();
         this.setState(state);
@@ -175,6 +217,7 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
             callback();
         } catch (error) {
             logError(error, "Apps Layout panel action failed");
+            Main.notify("Apps Layout", error.message ?? "The panel action failed.");
         }
     }
 

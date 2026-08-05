@@ -18,9 +18,10 @@ import {
     loadStore,
     saveNamedLayout,
     saveStore,
+    updateNamedLayoutApp,
 } from "./layout-store.js";
 import { AppsLayoutIndicator, addIndicator } from "./panel-menu.js";
-import { captureCurrentLayout, restoreLayout } from "./window-state.js";
+import { captureCurrentLayout, captureFocusedWindow, restoreLayout } from "./window-state.js";
 
 const LAUNCHER_APP_IDS = [
     "cursor.desktop",
@@ -77,6 +78,7 @@ export default class AppsLayoutExtension extends Extension {
             launchApps: () => this.launchConfiguredApps(),
             captureDefault: () => this.captureDefaultLayout(),
             captureNamed: (layoutName) => this.captureNamedLayout(layoutName),
+            captureFocusedToNamed: (layoutName) => this.captureFocusedWindowToNamedLayout(layoutName),
             restoreDefault: () => this.restoreDefaultLayout(),
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
         });
@@ -143,6 +145,15 @@ export default class AppsLayoutExtension extends Extension {
         const store = loadStore(path, environment);
         const layout = captureCurrentLayout();
         saveNamedLayout(store, environment, layoutName, layout, setAsDefault);
+        saveStore(path, store);
+        this._refreshIndicator(path);
+    }
+
+    captureFocusedWindowToNamedLayout(layoutName, path = DEFAULT_LAYOUT_PATH) {
+        const environment = getCurrentEnvironment();
+        const store = loadStore(path, environment);
+        const { appClass, entry } = captureFocusedWindow();
+        updateNamedLayoutApp(store, environment.key, layoutName, appClass, entry);
         saveStore(path, store);
         this._refreshIndicator(path);
     }
