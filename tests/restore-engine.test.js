@@ -13,6 +13,10 @@ function monitorFor(rect) {
     return MONITORS.findIndex((monitor) => centerX >= monitor.x && centerX < monitor.x + monitor.width);
 }
 
+function isFullyMaximizedWindow(window) {
+    return window.maximizeHorizontally && window.maximizeVertically;
+}
+
 /**
  * Mimics a Wayland client under Mutter: maximize flags flip immediately, but
  * the frame rect only changes once the client acks the configure, and
@@ -41,12 +45,22 @@ function createHarness({ latencyMs = 60 } = {}) {
                 pending.shift().apply();
             }
         },
-        createWindow({ rect, maximizeHorizontally = false, maximizeVertically = false, workspace = 0, savedRect = rect }) {
+        createWindow({
+            rect,
+            maximizeHorizontally = false,
+            maximizeVertically = false,
+            fullscreen = false,
+            workspace = 0,
+            savedRect = rect,
+            savedFullscreenRect = savedRect,
+        }) {
             return {
                 rect: { ...rect },
                 savedRect: { ...savedRect },
+                savedFullscreenRect: { ...savedFullscreenRect },
                 maximizeHorizontally,
                 maximizeVertically,
+                fullscreen,
                 workspace,
                 closed: false,
                 ignoreGeometry: null,
@@ -58,6 +72,7 @@ function createHarness({ latencyMs = 60 } = {}) {
                         rect: { ...this.rect },
                         maximizeHorizontally: this.maximizeHorizontally,
                         maximizeVertically: this.maximizeVertically,
+                        ...(this.fullscreen ? { fullscreen: true } : {}),
                         workspace: this.workspace,
                         monitor: monitorFor(this.rect),
                     };
@@ -80,10 +95,31 @@ function createHarness({ latencyMs = 60 } = {}) {
                         window.rect = savedRect;
                     });
                 },
+                clearFullscreen(window) {
+                    operations.push("clearFullscreen");
+                    window.fullscreen = false;
+                    const savedRect = { ...window.savedFullscreenRect };
+                    later(() => {
+                        window.rect = savedRect;
+                    });
+                },
+                applyFullscreen(window) {
+                    operations.push("applyFullscreen");
+                    window.fullscreen = true;
+                    const rect = { ...MONITORS[monitorFor(window.rect)] };
+                    later(() => {
+                        window.rect = rect;
+                    });
+                },
                 moveToMonitor(window, entry) {
                     operations.push("moveToMonitor");
+                    const from = MONITORS[monitorFor(window.rect)];
+                    const to = MONITORS[entry.monitor];
+                    const rect = window.fullscreen || isFullyMaximizedWindow(window)
+                        ? { ...to }
+                        : { ...window.rect, x: window.rect.x - from.x + to.x, y: window.rect.y - from.y + to.y };
                     later(() => {
-                        window.rect = { ...MONITORS[entry.monitor] };
+                        window.rect = rect;
                     });
                 },
                 applyGeometry(window, entry) {
@@ -398,4 +434,135 @@ test("runRestore does not wait for a clamped size before maximizing", async () =
     assert.deepEqual(window.state(), target);
     assert.deepEqual(result.mismatches, []);
     assert.ok(harness.now < 500, `took ${harness.now}ms, expected no step timeout`);
+});
+
+test("runRestore takes a window out of fullscreen before placing it", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({
+        rect: { ...MONITORS[0] },
+        fullscreen: true,
+        savedFullscreenRect: { x: 100, y: 100, width: 400, height: 300 },
+    });
+    const target = {
+        rect: { x: 1100, y: 50, width: 600, height: 500 },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        fullscreen: false,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "firefox", entry: target, window }],
+    }));
+
+    assert.deepEqual(harness.operations, ["clearFullscreen", "applyGeometry", "moveToWorkspace"]);
+    assert.equal(window.fullscreen, false);
+    assert.deepEqual(window.rect, target.rect);
+    assert.deepEqual(result.mismatches, []);
+});
+
+test("runRestore leaves a window that is maximized under fullscreen maximized", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({
+        rect: { ...MONITORS[0] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        fullscreen: true,
+        savedFullscreenRect: { ...MONITORS[0], y: 32, height: 768 },
+    });
+    const target = {
+        rect: { ...MONITORS[1] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "firefox", entry: target, window }],
+    }));
+
+    // Once out of fullscreen it is a maximized window, which just moves.
+    assert.deepEqual(harness.operations, ["clearFullscreen", "moveToMonitor", "moveToWorkspace"]);
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+});
+
+test("runRestore moves a window to its saved monitor before making it fullscreen", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { x: 100, y: 100, width: 400, height: 300 } });
+    const target = {
+        rect: { ...MONITORS[1] },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        fullscreen: true,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "mpv", entry: target, window }],
+        debug: true,
+    }));
+
+    assert.deepEqual(harness.operations, ["moveToMonitor", "applyFullscreen", "moveToWorkspace"]);
+    assert.deepEqual(
+        harness.logs.filter((event) => event.phase === "step").map((event) => `${event.step}:${event.settled}`),
+        ["move-to-monitor:true", "fullscreen:true"],
+    );
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+});
+
+test("runRestore moves a fullscreen window between monitors without leaving fullscreen", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { ...MONITORS[0] }, fullscreen: true });
+    const target = {
+        rect: { ...MONITORS[1] },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        fullscreen: true,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "mpv", entry: target, window }],
+    }));
+
+    assert.deepEqual(harness.operations, ["moveToMonitor", "moveToWorkspace"]);
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+});
+
+test("findRestoreMismatches flags fullscreen but ignores maximize flags under it", () => {
+    const entry = {
+        rect: { ...MONITORS[0] },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        fullscreen: true,
+        workspace: 0,
+        monitor: 0,
+    };
+
+    assert.deepEqual(findRestoreMismatches([{
+        appClass: "mpv",
+        entry,
+        actual: { ...entry, maximizeHorizontally: true, maximizeVertically: true },
+    }]), []);
+
+    assert.deepEqual(findRestoreMismatches([{
+        appClass: "mpv",
+        entry,
+        actual: { ...entry, fullscreen: false },
+    }])[0].differences, { fullscreen: { expected: true, actual: false } });
+
+    // Entries saved before fullscreen was tracked have no flag.
+    const { fullscreen, ...legacy } = entry;
+    assert.deepEqual(findRestoreMismatches([{
+        appClass: "mpv",
+        entry: legacy,
+        actual: { ...legacy, fullscreen: false },
+    }]), []);
 });

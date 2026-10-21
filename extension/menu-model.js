@@ -7,7 +7,9 @@ export function describeLayoutEntry(entry) {
         parts.push("all workspaces");
     }
 
-    if (entry.maximizeHorizontally && entry.maximizeVertically) {
+    if (entry.fullscreen) {
+        parts.push("fullscreen");
+    } else if (entry.maximizeHorizontally && entry.maximizeVertically) {
         parts.push("maximized");
     } else if (entry.maximizeHorizontally) {
         parts.push("maximized horizontally");

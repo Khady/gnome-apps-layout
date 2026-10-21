@@ -79,4 +79,8 @@ test("describeLayoutEntry summarizes monitor, workspace and size", () => {
         describeLayoutEntry({ ...entry, maximizeVertically: true }),
         "Monitor 2 · workspace 1 · maximized vertically",
     );
+    assert.equal(
+        describeLayoutEntry({ ...entry, maximizeHorizontally: true, maximizeVertically: true, fullscreen: true }),
+        "Monitor 2 · workspace 1 · fullscreen",
+    );
 });

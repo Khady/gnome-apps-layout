@@ -76,6 +76,7 @@ function getWindowInfo(window) {
         rect: getFrameRect(window),
         maximizeHorizontally: Boolean(window.maximized_horizontally),
         maximizeVertically: Boolean(window.maximized_vertically),
+        fullscreen: window.is_fullscreen(),
         workspace: getWorkspaceIndex(window),
         monitor: window.get_monitor(),
     };
@@ -86,6 +87,7 @@ function getLayoutEntry(info) {
         rect: info.rect,
         maximizeHorizontally: info.maximizeHorizontally,
         maximizeVertically: info.maximizeVertically,
+        fullscreen: info.fullscreen,
         workspace: info.workspace,
         monitor: info.monitor,
     };
@@ -275,6 +277,8 @@ export function restoreLayout(layout) {
         matches,
         captureState: (window) => (session.isClosed(window) ? null : getWindowInfo(window)),
         clearMaximize: operate("clear maximize flags during restore", clearMaximizeFlags),
+        clearFullscreen: operate("leave fullscreen during restore", (window) => window.unmake_fullscreen()),
+        applyFullscreen: operate("make a window fullscreen", (window) => window.make_fullscreen()),
         moveToWorkspace: operate("move a window to its saved workspace", moveToWorkspace),
         moveToMonitor: operate("move a window to its saved monitor", moveToMonitor),
         applyGeometry: operate("apply saved window geometry", applyWindowGeometry),

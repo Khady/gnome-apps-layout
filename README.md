@@ -9,6 +9,8 @@
 - If several windows belong to the same app, they are all restored to the same saved state and overlap exactly.
 - Only top-level application windows are captured and restored. Dialogs and other windows with a parent are left alone.
 - Windows on all workspaces, including windows on secondary monitors when workspaces only exist on the primary monitor, are saved with workspace `-1` and keep that state on restore.
+- A fullscreen window is saved as fullscreen on its monitor. GNOME Shell does not expose the size it had before going fullscreen, so restoring a fullscreen entry only makes the window fullscreen on that monitor and leaves its maximize state as it is.
+- Layouts saved before fullscreen was tracked restore those windows as normal windows the size of the monitor. Capture them again to save them as fullscreen.
 - With dynamic workspaces, restoring to a workspace that does not exist yet creates it. GNOME Shell still removes workspaces that end up empty, so a window can land on a lower workspace than the saved one.
 - The CLI depends on the local GNOME Shell extension from this repository being installed and enabled.
 - Layouts are grouped by the exact current monitor environment.
@@ -67,11 +69,11 @@ The panel icon is the primary UI. It shows:
 - `Capture As...`
 - `Add Focused Window To...`
 - `Restore Default`
-- a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size or maximize state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
+- a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size, maximize, or fullscreen state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
 
 Use `Refresh` after monitors are added or removed to force the extension to re-read the current environment without changing any saved layout JSON.
 
-Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
+Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize and fullscreen state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
 A restore moves each window step by step and waits for GNOME Shell to report that each step has landed before starting the next one, because on Wayland the app has to acknowledge every resize. Every restore logs a restore ID plus structured window state to the GNOME Shell journal, including any step that did not settle before its timeout. For a live view while reproducing:
 
@@ -100,7 +102,7 @@ Disable it by removing the file:
 rm -f ~/.config/apps-layout/debug-restore
 ```
 
-When debug mode is enabled, the journal also includes a `step` event for every step of every window (`clear-maximize`, `geometry`, `maximize`, or `move-to-monitor` for windows that stay maximized), with whether it settled, how long it took, and the window state at that point.
+When debug mode is enabled, the journal also includes a `step` event for every step of every window (`clear-fullscreen`, `clear-maximize`, `geometry`, `maximize`, `fullscreen`, or `move-to-monitor` for windows that stay maximized or become fullscreen), with whether it settled, how long it took, and the window state at that point.
 
 `Launch Apps` currently launches a fixed set of apps:
 

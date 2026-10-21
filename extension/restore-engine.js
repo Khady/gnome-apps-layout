@@ -71,6 +71,10 @@ function isAnyMaximized(state) {
     return Boolean(state.maximizeHorizontally || state.maximizeVertically);
 }
 
+function isFullscreen(state) {
+    return Boolean(state.fullscreen);
+}
+
 export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
     const mismatches = [];
 
@@ -86,8 +90,14 @@ export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
             };
         } else {
             compareRect(differences, expected.rect, actual.rect, tolerancePx);
-            compareField(differences, "maximizeHorizontally", expected.maximizeHorizontally, actual.maximizeHorizontally);
-            compareField(differences, "maximizeVertically", expected.maximizeVertically, actual.maximizeVertically);
+            // Layouts saved before fullscreen was tracked have no flag.
+            compareField(differences, "fullscreen", isFullscreen(expected), isFullscreen(actual));
+            // A fullscreen window keeps its maximize flags underneath, and a
+            // restore leaves them alone.
+            if (!isFullscreen(expected)) {
+                compareField(differences, "maximizeHorizontally", expected.maximizeHorizontally, actual.maximizeHorizontally);
+                compareField(differences, "maximizeVertically", expected.maximizeVertically, actual.maximizeVertically);
+            }
             // -1 means "on all workspaces", which includes every specific one.
             // Windows on secondary monitors are on all workspaces by default.
             if (expected.workspace >= 0 && actual.workspace >= 0) {
@@ -150,6 +160,8 @@ async function restoreWindowPlacement(match, context, read) {
     const { window, entry, appClass } = match;
     const {
         clearMaximize,
+        clearFullscreen,
+        applyFullscreen,
         moveToMonitor,
         applyGeometry,
         applyMaximize,
@@ -189,9 +201,54 @@ async function restoreWindowPlacement(match, context, read) {
         return Boolean(read()) && !isCancelled();
     };
 
-    const initial = read();
+    let initial = read();
     if (!initial || isCancelled()) {
         return;
+    }
+
+    if (isFullscreen(entry)) {
+        // Fullscreen covers the monitor the window is on, so move it there
+        // first. Mutter keeps a fullscreen window fullscreen when it moves.
+        if (initial.monitor !== entry.monitor) {
+            const moved = await runStep(
+                "move-to-monitor",
+                () => moveToMonitor(window, entry),
+                (state) =>
+                    state.monitor === entry.monitor &&
+                    (!isFullscreen(state) || rectsClose(state.rect, entry.rect, tolerancePx)),
+            );
+            if (!moved) {
+                return;
+            }
+        }
+
+        if (!isFullscreen(read())) {
+            await runStep(
+                "fullscreen",
+                () => applyFullscreen(window, entry),
+                (state) =>
+                    isFullscreen(state) &&
+                    state.monitor === entry.monitor &&
+                    rectsClose(state.rect, entry.rect, tolerancePx),
+            );
+        }
+        return;
+    }
+
+    if (isFullscreen(initial)) {
+        const left = await runStep(
+            "clear-fullscreen",
+            () => clearFullscreen(window, entry),
+            // As with maximize, the flag flips immediately but the rect only
+            // changes once the client has resized.
+            (state) => !isFullscreen(state) && !rectsClose(state.rect, initial.rect, 0),
+            context.unmaximizeTimeoutMs,
+        );
+        if (!left) {
+            return;
+        }
+        // The window may still be maximized underneath.
+        initial = read();
     }
 
     // A maximized window can be moved between monitors as is: Mutter keeps it
@@ -249,6 +306,8 @@ export async function runRestore({
     matches,
     captureState,
     clearMaximize,
+    clearFullscreen,
+    applyFullscreen,
     moveToWorkspace,
     moveToMonitor,
     applyGeometry,
@@ -274,6 +333,8 @@ export async function runRestore({
         restoreId,
         captureState,
         clearMaximize,
+        clearFullscreen,
+        applyFullscreen,
         moveToWorkspace,
         moveToMonitor,
         applyGeometry,
