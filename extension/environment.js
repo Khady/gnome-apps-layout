@@ -24,6 +24,7 @@ export function getCurrentEnvironment() {
     }
 
     // Saved layouts are keyed by this string, so its format must not change.
+    // getEnvironmentKey relies on it being built from the monitors alone.
     const key = entries
         .map((entry) =>
             [
@@ -44,4 +45,9 @@ export function getCurrentEnvironment() {
         key,
         label,
     };
+}
+
+/** The current environment's key, or null when no monitor is active. */
+export function getEnvironmentKey() {
+    return Main.layoutManager.monitors.length === 0 ? null : getCurrentEnvironment().key;
 }

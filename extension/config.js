@@ -1,6 +1,8 @@
 import Gio from "gi://Gio";
 import GLib from "gi://GLib";
 
+import { readJsonFile, writeJsonFile } from "./json-file.js";
+
 export const CONFIG_PATH = GLib.build_filenamev([
     GLib.get_home_dir(),
     ".config",
@@ -24,32 +26,11 @@ const DEFAULT_CONFIG = {
 };
 
 function readConfigFile() {
-    let contents;
-    try {
-        [, contents] = GLib.file_get_contents(CONFIG_PATH);
-    } catch (error) {
-        if (error instanceof GLib.Error && error.matches(GLib.file_error_quark(), GLib.FileError.NOENT)) {
-            return null;
-        }
-        throw error;
-    }
-
-    try {
-        return JSON.parse(new TextDecoder().decode(contents));
-    } catch (error) {
-        throw new Error(`Config file ${CONFIG_PATH} is not valid JSON: ${error.message}`);
-    }
-}
-
-function writeConfigFile(config) {
-    GLib.mkdir_with_parents(GLib.path_get_dirname(CONFIG_PATH), 0o755);
-    GLib.file_set_contents(CONFIG_PATH, `${JSON.stringify(config, null, 2)}\n`);
+    return readJsonFile(CONFIG_PATH, "Config file");
 }
 
 export function loadConfig() {
-    const config = { ...DEFAULT_CONFIG, ...readConfigFile() };
-
-    const { launchApps, autoRestore } = config;
+    const { launchApps, autoRestore } = { ...DEFAULT_CONFIG, ...readConfigFile() };
     if (!Array.isArray(launchApps) || !launchApps.every((appId) => typeof appId === "string")) {
         throw new Error(`Config file ${CONFIG_PATH} needs "launchApps" to be a list of desktop file IDs.`);
     }
@@ -62,13 +43,13 @@ export function loadConfig() {
 
 /** Changes one setting, keeping everything else in the file as it is. */
 export function setConfigValue(key, value) {
-    writeConfigFile({ ...(readConfigFile() ?? DEFAULT_CONFIG), [key]: value });
+    writeJsonFile(CONFIG_PATH, { ...(readConfigFile() ?? DEFAULT_CONFIG), [key]: value });
 }
 
 /** Opens the config file in the default text editor, creating it first if needed. */
 export function openConfigInEditor(launchContext) {
     if (!GLib.file_test(CONFIG_PATH, GLib.FileTest.EXISTS)) {
-        writeConfigFile(DEFAULT_CONFIG);
+        writeJsonFile(CONFIG_PATH, DEFAULT_CONFIG);
     }
 
     const file = Gio.File.new_for_path(CONFIG_PATH);

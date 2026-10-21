@@ -4,7 +4,7 @@ import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 
 import { loadConfig, openConfigInEditor, setConfigValue } from "./config.js";
-import { getCurrentEnvironment } from "./environment.js";
+import { getCurrentEnvironment, getEnvironmentKey } from "./environment.js";
 import {
     DEFAULT_LAYOUT_NAME,
     DEFAULT_LAYOUT_PATH,
@@ -19,6 +19,7 @@ import {
 } from "./layout-store.js";
 import { describeLayoutEntry } from "./menu-model.js";
 import { AppsLayoutIndicator } from "./panel-menu.js";
+import { ScreenChangeWatcher } from "./screen-watcher.js";
 import {
     cancelRestore,
     captureCurrentLayout,
@@ -33,10 +34,21 @@ const AUTO_RESTORE_DELAY_MS = 2000;
 
 export default class AppsLayoutExtension extends Extension {
     enable() {
-        this._environmentKey = getEnvironmentKey();
-        this._environmentChanged = false;
-        this._autoRestoreSourceId = 0;
-        this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => this._onMonitorsChanged());
+        this._screenWatcher = new ScreenChangeWatcher({
+            getKey: getEnvironmentKey,
+            onChanged: () => this._autoRestore(),
+            delayMs: AUTO_RESTORE_DELAY_MS,
+            setTimer: (callback, delayMs) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                callback();
+                return GLib.SOURCE_REMOVE;
+            }),
+            clearTimer: (sourceId) => GLib.source_remove(sourceId),
+        });
+        this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => {
+            // A restore still running was aimed at the previous screens.
+            cancelRestore();
+            this._screenWatcher.notify();
+        });
 
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
@@ -47,17 +59,15 @@ export default class AppsLayoutExtension extends Extension {
             captureFocusedToNamed: (layoutName) => this.captureFocusedWindowToNamedLayout(layoutName),
             restoreDefault: () => this.restoreDefaultLayout(),
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
-            setAutoRestore: (enabled) => setConfigValue("autoRestore", enabled),
+            setSetting: (key, value) => setConfigValue(key, value),
         });
         Main.panel.addToStatusArea("apps-layout", this._indicator);
     }
 
     disable() {
         Main.layoutManager.disconnect(this._monitorsChangedId);
-        if (this._autoRestoreSourceId) {
-            GLib.source_remove(this._autoRestoreSourceId);
-            this._autoRestoreSourceId = 0;
-        }
+        this._screenWatcher.destroy();
+        this._screenWatcher = null;
         cancelRestore();
 
         if (this._indicator) {
@@ -66,35 +76,10 @@ export default class AppsLayoutExtension extends Extension {
         }
     }
 
-    _onMonitorsChanged() {
-        // A restore still running was aimed at the previous screens.
-        cancelRestore();
-
-        // Unplugging and replugging within the delay still counts as a change.
-        if (getEnvironmentKey() !== this._environmentKey) {
-            this._environmentChanged = true;
-        }
-
-        if (this._autoRestoreSourceId) {
-            GLib.source_remove(this._autoRestoreSourceId);
-        }
-        this._autoRestoreSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, AUTO_RESTORE_DELAY_MS, () => {
-            this._autoRestoreSourceId = 0;
-            const changed = this._environmentChanged;
-            this._environmentKey = getEnvironmentKey();
-            this._environmentChanged = false;
-            // Resuming from suspend also reports a monitor change. Only a
-            // different set of screens should undo the current arrangement.
-            if (changed) {
-                this._autoRestore();
-            }
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
     _autoRestore() {
         try {
-            if (!loadConfig().autoRestore) {
+            // Nothing to arrange while no screen is on, e.g. with the lid closed.
+            if (!loadConfig().autoRestore || getEnvironmentKey() === null) {
                 return;
             }
 
@@ -107,14 +92,9 @@ export default class AppsLayoutExtension extends Extension {
             }
 
             const { apps } = getNamedLayout(store, environment.key, layoutName);
-            const openAppClasses = getOpenAppClasses();
-            if (!Object.keys(apps).some((appClass) => openAppClasses.has(appClass))) {
-                console.log(`Apps Layout auto-restore: none of the apps in ${layoutName} are open`);
-                return;
-            }
-
-            console.log(`Apps Layout auto-restore: restoring ${layoutName} for ${environment.label}`);
-            restoreLayout(apps);
+            console.log(restoreLayout(apps) > 0
+                ? `Apps Layout auto-restore: restoring ${layoutName} for ${environment.label}`
+                : `Apps Layout auto-restore: none of the apps in ${layoutName} are open`);
         } catch (error) {
             logError(error, "Apps Layout auto-restore failed");
             Main.notify("Apps Layout", `Automatic restore failed: ${error.message}`);
@@ -124,13 +104,12 @@ export default class AppsLayoutExtension extends Extension {
     getMenuState() {
         const environment = getCurrentEnvironment();
 
-        let autoRestore = false;
-        let configError = null;
+        const state = { environmentLabel: environment.label, layouts: [], defaultLayout: null, error: null };
         try {
-            ({ autoRestore } = loadConfig());
+            state.autoRestore = loadConfig().autoRestore;
         } catch (error) {
             logError(error, "Apps Layout failed to load the config file");
-            configError = error.message;
+            state.error = error.message;
         }
 
         let store;
@@ -138,14 +117,7 @@ export default class AppsLayoutExtension extends Extension {
             store = loadStore(DEFAULT_LAYOUT_PATH);
         } catch (error) {
             logError(error, "Apps Layout failed to load the layout file");
-            return {
-                environmentLabel: environment.label,
-                layouts: [],
-                defaultLayout: null,
-                layoutApps: {},
-                autoRestore,
-                error: error.message,
-            };
+            return { ...state, error: error.message };
         }
 
         const layouts = getLayoutNames(store, environment.key);
@@ -164,12 +136,10 @@ export default class AppsLayoutExtension extends Extension {
         }
 
         return {
-            environmentLabel: environment.label,
+            ...state,
             layouts,
             defaultLayout: getDefaultLayoutName(store, environment.key),
             layoutApps,
-            autoRestore,
-            error: configError,
         };
     }
 
@@ -224,23 +194,20 @@ export default class AppsLayoutExtension extends Extension {
         const environment = getCurrentEnvironment();
         const store = loadStore(DEFAULT_LAYOUT_PATH);
         const { layout } = getDefaultLayout(store, environment.key);
-        restoreLayout(layout.apps);
+        restoreOpenWindows(layout.apps);
     }
 
     restoreNamedLayout(layoutName) {
         const environment = getCurrentEnvironment();
         const store = loadStore(DEFAULT_LAYOUT_PATH);
         const layout = getNamedLayout(store, environment.key, layoutName);
-        restoreLayout(layout.apps);
+        restoreOpenWindows(layout.apps);
     }
 }
 
-function getEnvironmentKey() {
-    try {
-        return getCurrentEnvironment().key;
-    } catch {
-        // No active monitors, e.g. while the lid is closed.
-        return null;
+function restoreOpenWindows(apps) {
+    if (restoreLayout(apps) === 0) {
+        throw new Error("None of the apps in this layout have an open window.");
     }
 }
 

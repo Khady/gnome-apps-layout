@@ -1,5 +1,7 @@
 import GLib from "gi://GLib";
 
+import { readJsonFile, writeJsonFile } from "./json-file.js";
+
 export const STORE_VERSION = 2;
 export const DEFAULT_LAYOUT_NAME = "default";
 export const DEFAULT_LAYOUT_PATH = GLib.build_filenamev([
@@ -10,30 +12,13 @@ export const DEFAULT_LAYOUT_PATH = GLib.build_filenamev([
 ]);
 
 export function saveStore(path, store) {
-    const directory = GLib.path_get_dirname(path);
-    GLib.mkdir_with_parents(directory, 0o755);
-
-    GLib.file_set_contents(path, `${JSON.stringify(store, null, 2)}\n`);
+    writeJsonFile(path, store);
 }
 
 export function loadStore(path) {
-    let contents;
-    try {
-        [, contents] = GLib.file_get_contents(path);
-    } catch (error) {
-        // GJS throws instead of returning ok=false.
-        if (error instanceof GLib.Error && error.matches(GLib.file_error_quark(), GLib.FileError.NOENT)) {
-            return createEmptyStore();
-        }
-        throw error;
-    }
-
-    const text = new TextDecoder().decode(contents);
-    let parsed;
-    try {
-        parsed = JSON.parse(text);
-    } catch (error) {
-        throw new Error(`Layout file ${path} is not valid JSON: ${error.message}`);
+    const parsed = readJsonFile(path, "Layout file");
+    if (parsed === null) {
+        return createEmptyStore();
     }
 
     if (isVersionTwoStore(parsed)) {

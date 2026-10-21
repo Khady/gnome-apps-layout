@@ -226,6 +226,7 @@ export function getOpenAppClasses() {
     return appClasses;
 }
 
+/** Starts restoring the layout and returns how many windows it matched. */
 export function restoreLayout(layout) {
     const matches = [];
 
@@ -239,7 +240,7 @@ export function restoreLayout(layout) {
     }
 
     if (matches.length === 0) {
-        throw new Error("None of the apps in this layout have an open window.");
+        return 0;
     }
 
     cancelRestore();
@@ -282,6 +283,8 @@ export function restoreLayout(layout) {
                 activeRestore = null;
             }
         });
+
+    return matches.length;
 }
 
 function ensureWorkspaceExists(index) {

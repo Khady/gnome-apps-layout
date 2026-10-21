@@ -98,12 +98,9 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
 
     _addToggleItem(item) {
         const toggle = new PopupMenu.PopupSwitchMenuItem(item.label, item.checked);
+        // A toggle's id is the name of the setting it controls.
         toggle.connect("toggled", (_item, state) => {
-            switch (item.id) {
-                case "autoRestore":
-                    this._invoke(() => this._callbacks.setAutoRestore(state));
-                    break;
-            }
+            this._invoke(() => this._callbacks.setSetting(item.id, state));
         });
         this.menu.addMenuItem(toggle);
     }
@@ -231,8 +228,6 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 environmentLabel: "unknown",
                 layouts: [],
                 defaultLayout: null,
-                layoutApps: {},
-                autoRestore: false,
                 error: error.message ?? String(error),
             };
         }
