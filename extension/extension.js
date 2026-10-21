@@ -20,8 +20,15 @@ import {
     saveStore,
     updateNamedLayoutApp,
 } from "./layout-store.js";
+import { describeLayoutEntry } from "./menu-model.js";
 import { AppsLayoutIndicator, addIndicator } from "./panel-menu.js";
-import { captureCurrentLayout, captureFocusedWindow, restoreLayout } from "./window-state.js";
+import {
+    cancelRestore,
+    captureCurrentLayout,
+    captureFocusedWindow,
+    getOpenAppClasses,
+    restoreLayout,
+} from "./window-state.js";
 
 const LAUNCHER_APP_IDS = [
     "cursor.desktop",
@@ -31,6 +38,8 @@ const LAUNCHER_APP_IDS = [
     "md.obsidian.Obsidian.desktop",
 ];
 
+// Errors thrown from these methods are returned to the caller as D-Bus errors,
+// so the CLI can show what went wrong.
 class AppsLayoutService {
     constructor(extension) {
         this._extension = extension;
@@ -42,7 +51,7 @@ class AppsLayoutService {
             return true;
         } catch (error) {
             logError(error, `Apps Layout D-Bus Capture failed for ${path}`);
-            return false;
+            throw error;
         }
     }
 
@@ -52,7 +61,7 @@ class AppsLayoutService {
             return true;
         } catch (error) {
             logError(error, `Apps Layout D-Bus Restore failed for ${path}`);
-            return false;
+            throw error;
         }
     }
 }
@@ -74,7 +83,6 @@ export default class AppsLayoutExtension extends Extension {
 
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
-            refreshState: () => this.refreshState(),
             launchApps: () => this.launchConfiguredApps(),
             captureDefault: () => this.captureDefaultLayout(),
             captureNamed: (layoutName) => this.captureNamedLayout(layoutName),
@@ -83,10 +91,12 @@ export default class AppsLayoutExtension extends Extension {
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
         });
         addIndicator(this._indicator);
-        this._refreshIndicator();
+        this._indicator.refresh();
     }
 
     disable() {
+        cancelRestore();
+
         if (this._indicator) {
             this._indicator.destroy();
             this._indicator = null;
@@ -108,31 +118,68 @@ export default class AppsLayoutExtension extends Extension {
 
     getMenuState(path = DEFAULT_LAYOUT_PATH) {
         const environment = getCurrentEnvironment();
-        const store = loadStore(path, environment);
+
+        let store;
+        try {
+            store = loadStore(path, environment);
+        } catch (error) {
+            logError(error, "Apps Layout failed to load the layout file");
+            return {
+                environmentLabel: environment.label,
+                layouts: [],
+                defaultLayout: null,
+                layoutApps: {},
+                error: error.message,
+            };
+        }
+
+        const layouts = getLayoutNames(store, environment.key);
+        const openAppClasses = getOpenAppClasses();
+        const layoutApps = {};
+        for (const layoutName of layouts) {
+            const { apps } = getNamedLayout(store, environment.key, layoutName);
+            layoutApps[layoutName] = Object.keys(apps)
+                .map((appClass) => ({
+                    appClass,
+                    name: getAppDisplayName(appClass),
+                    detail: describeLayoutEntry(apps[appClass]),
+                    open: openAppClasses.has(appClass),
+                }))
+                .sort((left, right) => left.name.localeCompare(right.name));
+        }
 
         return {
             environmentLabel: environment.label,
-            layouts: getLayoutNames(store, environment.key),
+            layouts,
             defaultLayout: getDefaultLayoutName(store, environment.key),
+            layoutApps,
+            error: null,
         };
-    }
-
-    refreshState(path = DEFAULT_LAYOUT_PATH) {
-        this._refreshIndicator(path);
     }
 
     launchConfiguredApps() {
         const appSystem = Shell.AppSystem.get_default();
         const launchContext = global.create_app_launch_context(global.get_current_time(), -1);
+        const failures = [];
 
         for (const appId of LAUNCHER_APP_IDS) {
             const app = appSystem.lookup_app(appId);
             if (!app) {
                 logError(new Error(`Unknown app ID: ${appId}`), "Apps Layout failed to launch configured app");
+                failures.push(appId);
                 continue;
             }
 
-            app.appInfo.launch([], launchContext);
+            try {
+                app.appInfo.launch([], launchContext);
+            } catch (error) {
+                logError(error, `Apps Layout failed to launch ${appId}`);
+                failures.push(appId);
+            }
+        }
+
+        if (failures.length > 0) {
+            throw new Error(`Failed to launch: ${failures.join(", ")}`);
         }
     }
 
@@ -146,7 +193,6 @@ export default class AppsLayoutExtension extends Extension {
         const layout = captureCurrentLayout();
         saveNamedLayout(store, environment, layoutName, layout, setAsDefault);
         saveStore(path, store);
-        this._refreshIndicator(path);
     }
 
     captureFocusedWindowToNamedLayout(layoutName, path = DEFAULT_LAYOUT_PATH) {
@@ -155,7 +201,6 @@ export default class AppsLayoutExtension extends Extension {
         const { appClass, entry } = captureFocusedWindow();
         updateNamedLayoutApp(store, environment.key, layoutName, appClass, entry);
         saveStore(path, store);
-        this._refreshIndicator(path);
     }
 
     restoreDefaultLayout(path = DEFAULT_LAYOUT_PATH) {
@@ -171,12 +216,10 @@ export default class AppsLayoutExtension extends Extension {
         const layout = getNamedLayout(store, environment.key, layoutName);
         restoreLayout(layout.apps);
     }
+}
 
-    _refreshIndicator(path = DEFAULT_LAYOUT_PATH) {
-        if (!this._indicator) {
-            return;
-        }
-
-        this._indicator.setState(this.getMenuState(path));
-    }
+function getAppDisplayName(appClass) {
+    const appSystem = Shell.AppSystem.get_default();
+    const app = appSystem.lookup_startup_wmclass(appClass) ?? appSystem.lookup_desktop_wmclass(appClass);
+    return app?.get_name() ?? appClass;
 }

@@ -7,6 +7,9 @@
 - It only acts on windows that already exist.
 - It matches by app class, not window title.
 - If several windows belong to the same app, they are all restored to the same saved state and overlap exactly.
+- Only top-level application windows are captured and restored. Dialogs and other windows with a parent are left alone.
+- Windows on all workspaces, including windows on secondary monitors when workspaces only exist on the primary monitor, are saved with workspace `-1` and keep that state on restore.
+- With dynamic workspaces, restoring to a workspace that does not exist yet creates it. GNOME Shell still removes workspaces that end up empty, so a window can land on a lower workspace than the saved one.
 - The CLI depends on the local GNOME Shell extension from this repository being installed and enabled.
 - Layouts are grouped by the exact current monitor environment.
 
@@ -64,13 +67,13 @@ The panel icon is the primary UI. It shows:
 - `Capture As...`
 - `Add Focused Window To...`
 - `Restore Default`
-- a `Layouts` submenu for named layouts in the current environment
+- a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size or maximize state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
 
 Use `Refresh` after monitors are added or removed to force the extension to re-read the current environment without changing any saved layout JSON.
 
 Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
-Every restore now logs a restore ID plus structured window state to the GNOME Shell journal. For a live view while reproducing:
+A restore moves each window step by step and waits for GNOME Shell to report that each step has landed before starting the next one, because on Wayland the app has to acknowledge every resize. Every restore logs a restore ID plus structured window state to the GNOME Shell journal, including any step that did not settle before its timeout. For a live view while reproducing:
 
 ```bash
 journalctl /usr/bin/gnome-shell -f | grep "Apps Layout restore"
@@ -97,7 +100,7 @@ Disable it by removing the file:
 rm -f ~/.config/apps-layout/debug-restore
 ```
 
-When debug mode is enabled, the journal includes snapshots after each restore phase: before restore, after clearing maximize state, after monitor/workspace relocation, after geometry application, after maximize re-application, and after final verification.
+When debug mode is enabled, the journal also includes a `step` event for every step of every window (`clear-maximize`, `geometry`, `maximize`, or `move-to-monitor` for windows that stay maximized), with whether it settled, how long it took, and the window state at that point.
 
 `Launch Apps` currently launches a fixed set of apps:
 
@@ -114,7 +117,7 @@ pnpm capture
 pnpm restore
 ```
 
-In the CLI, `capture` and `restore` operate on the default layout for the current monitor environment.
+In the CLI, `capture` and `restore` operate on the default layout for the current monitor environment. If the extension reports an error, such as no default layout for this environment, the CLI prints it and exits with status 1.
 
 Use a custom layout file:
 

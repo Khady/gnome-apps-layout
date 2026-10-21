@@ -1,3 +1,5 @@
+const RECT_KEYS = ["x", "y", "width", "height"];
+
 function cloneValue(value) {
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
@@ -8,14 +10,6 @@ function captureSnapshots(matches, captureState) {
         expected: cloneValue(match.entry),
         actual: cloneValue(captureState(match.window)),
     }));
-}
-
-function logPhase(logEvent, restoreId, phase, snapshots) {
-    logEvent({
-        restoreId,
-        phase,
-        windows: snapshots,
-    });
 }
 
 function compareField(differences, field, expected, actual) {
@@ -36,7 +30,7 @@ function compareRect(differences, expectedRect, actualRect, tolerancePx) {
     }
 
     const rectDifferences = {};
-    for (const key of ["x", "y", "width", "height"]) {
+    for (const key of RECT_KEYS) {
         if (Math.abs(expectedRect[key] - actualRect[key]) > tolerancePx) {
             rectDifferences[key] = {
                 expected: expectedRect[key],
@@ -48,6 +42,33 @@ function compareRect(differences, expectedRect, actualRect, tolerancePx) {
     if (Object.keys(rectDifferences).length > 0) {
         differences.rect = rectDifferences;
     }
+}
+
+function rectsClose(left, right, tolerancePx) {
+    return RECT_KEYS.every((key) => Math.abs(left[key] - right[key]) <= tolerancePx);
+}
+
+/**
+ * Whether the window is on the target monitor with the geometry that matters
+ * before maximizing: along a maximized axis Mutter replaces the position and
+ * size anyway, and may clamp them before that.
+ */
+function isPlacedForMaximize(state, entry, tolerancePx) {
+    const keys = [
+        ...(entry.maximizeHorizontally ? [] : ["x", "width"]),
+        ...(entry.maximizeVertically ? [] : ["y", "height"]),
+    ];
+
+    return state.monitor === entry.monitor &&
+        keys.every((key) => Math.abs(state.rect[key] - entry.rect[key]) <= tolerancePx);
+}
+
+function isFullyMaximized(state) {
+    return Boolean(state.maximizeHorizontally && state.maximizeVertically);
+}
+
+function isAnyMaximized(state) {
+    return Boolean(state.maximizeHorizontally || state.maximizeVertically);
 }
 
 export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
@@ -67,7 +88,11 @@ export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
             compareRect(differences, expected.rect, actual.rect, tolerancePx);
             compareField(differences, "maximizeHorizontally", expected.maximizeHorizontally, actual.maximizeHorizontally);
             compareField(differences, "maximizeVertically", expected.maximizeVertically, actual.maximizeVertically);
-            compareField(differences, "workspace", expected.workspace, actual.workspace);
+            // -1 means "on all workspaces", which includes every specific one.
+            // Windows on secondary monitors are on all workspaces by default.
+            if (expected.workspace >= 0 && actual.workspace >= 0) {
+                compareField(differences, "workspace", expected.workspace, actual.workspace);
+            }
             compareField(differences, "monitor", expected.monitor, actual.monitor);
         }
 
@@ -84,75 +109,218 @@ export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
     return mismatches;
 }
 
-export function runPhasedRestore({
+/**
+ * Polls `predicate` until it returns true, the timeout elapses, or the restore
+ * is cancelled. Window changes on Wayland only land once the client has acked
+ * the configure, so every step has to wait for the compositor to report it.
+ */
+export async function waitUntil(predicate, { sleep, timeoutMs, intervalMs, isCancelled = () => false }) {
+    let waitedMs = 0;
+
+    while (!isCancelled()) {
+        if (predicate()) {
+            return { settled: true, waitedMs };
+        }
+
+        if (waitedMs >= timeoutMs) {
+            break;
+        }
+
+        await sleep(intervalMs);
+        waitedMs += intervalMs;
+    }
+
+    return { settled: false, waitedMs };
+}
+
+async function restoreWindow(match, context) {
+    const { window, entry } = match;
+    const { captureState, moveToWorkspace, isCancelled } = context;
+    const read = () => captureState(window);
+
+    await restoreWindowPlacement(match, context, read);
+
+    // Whether a window has workspaces depends on its monitor, so this goes last.
+    if (read() && !isCancelled()) {
+        moveToWorkspace(window, entry);
+    }
+}
+
+async function restoreWindowPlacement(match, context, read) {
+    const { window, entry, appClass } = match;
+    const {
+        clearMaximize,
+        moveToMonitor,
+        applyGeometry,
+        applyMaximize,
+        isCancelled,
+        tolerancePx,
+    } = context;
+
+    const runStep = async (step, operation, predicate, timeoutMs = context.stepTimeoutMs) => {
+        if (isCancelled()) {
+            return false;
+        }
+
+        operation();
+        const result = await waitUntil(() => {
+            const state = read();
+            return !state || predicate(state);
+        }, {
+            sleep: context.sleep,
+            timeoutMs,
+            intervalMs: context.pollIntervalMs,
+            isCancelled,
+        });
+
+        if (context.debug || !result.settled) {
+            context.logEvent({
+                restoreId: context.restoreId,
+                phase: "step",
+                step,
+                appClass,
+                settled: result.settled,
+                waitedMs: result.waitedMs,
+                expected: cloneValue(entry),
+                actual: cloneValue(read()),
+            });
+        }
+
+        return Boolean(read()) && !isCancelled();
+    };
+
+    const initial = read();
+    if (!initial || isCancelled()) {
+        return;
+    }
+
+    // A maximized window can be moved between monitors as is: Mutter keeps it
+    // maximized and resizes it to the new work area. Unmaximizing it first
+    // would make it jump to its pre-maximize rect, which may be elsewhere.
+    if (isFullyMaximized(entry) && isFullyMaximized(initial)) {
+        if (initial.monitor !== entry.monitor) {
+            await runStep(
+                "move-to-monitor",
+                () => moveToMonitor(window, entry),
+                (state) => state.monitor === entry.monitor && isFullyMaximized(state),
+            );
+        }
+        return;
+    }
+
+    if (isAnyMaximized(initial)) {
+        const unmaximized = await runStep(
+            "clear-maximize",
+            () => clearMaximize(window, entry),
+            // The flags flip immediately but the rect only changes once the
+            // client has resized. If the saved rect equals the maximized rect,
+            // nothing changes and the shorter timeout lets us carry on.
+            (state) => !isAnyMaximized(state) && !rectsClose(state.rect, initial.rect, 0),
+            context.unmaximizeTimeoutMs,
+        );
+        if (!unmaximized) {
+            return;
+        }
+    }
+
+    const continued = await runStep(
+        "geometry",
+        () => applyGeometry(window, entry),
+        (state) => isPlacedForMaximize(state, entry, tolerancePx),
+    );
+    if (!continued || !isAnyMaximized(entry)) {
+        return;
+    }
+
+    // Maximizing uses the monitor the window is currently on, so this must only
+    // happen once the new geometry has landed on the target monitor.
+    await runStep(
+        "maximize",
+        () => applyMaximize(window, entry),
+        (state) =>
+            state.maximizeHorizontally === entry.maximizeHorizontally &&
+            state.maximizeVertically === entry.maximizeVertically &&
+            state.monitor === entry.monitor &&
+            rectsClose(state.rect, entry.rect, tolerancePx),
+    );
+}
+
+export async function runRestore({
     matches,
     captureState,
     clearMaximize,
-    moveToTarget,
+    moveToWorkspace,
+    moveToMonitor,
     applyGeometry,
     applyMaximize,
-    schedule,
+    sleep,
     logEvent,
     notifyMismatch,
     createRestoreId = () => `${Date.now()}`,
+    isCancelled = () => false,
     debug = false,
-    settleDelayMs = 0,
-    verifyDelayMs = 0,
     tolerancePx = 0,
+    pollIntervalMs = 20,
+    stepTimeoutMs = 1500,
+    unmaximizeTimeoutMs = 500,
+    verifyDelayMs = 100,
 }) {
     if (!matches || matches.length === 0) {
         return null;
     }
 
     const restoreId = createRestoreId();
+    const context = {
+        restoreId,
+        captureState,
+        clearMaximize,
+        moveToWorkspace,
+        moveToMonitor,
+        applyGeometry,
+        applyMaximize,
+        sleep,
+        logEvent,
+        isCancelled,
+        debug,
+        tolerancePx,
+        pollIntervalMs,
+        stepTimeoutMs,
+        unmaximizeTimeoutMs,
+    };
 
-    logPhase(logEvent, restoreId, "before", captureSnapshots(matches, captureState));
-
-    for (const match of matches) {
-        clearMaximize(match.window, match.entry);
-    }
-    if (debug) {
-        logPhase(logEvent, restoreId, "after-clear-maximize", captureSnapshots(matches, captureState));
-    }
-
-    for (const match of matches) {
-        moveToTarget(match.window, match.entry);
-    }
-    if (debug) {
-        logPhase(logEvent, restoreId, "after-relocation", captureSnapshots(matches, captureState));
-    }
-
-    schedule(settleDelayMs, () => {
-        for (const match of matches) {
-            applyGeometry(match.window, match.entry);
-        }
-        if (debug) {
-            logPhase(logEvent, restoreId, "after-geometry", captureSnapshots(matches, captureState));
-        }
-
-        for (const match of matches) {
-            applyMaximize(match.window, match.entry);
-        }
-        if (debug) {
-            logPhase(logEvent, restoreId, "after-maximize", captureSnapshots(matches, captureState));
-        }
-
-        schedule(verifyDelayMs, () => {
-            const verifiedSnapshots = captureSnapshots(matches, captureState);
-            const mismatches = findRestoreMismatches(verifiedSnapshots, { tolerancePx });
-
-            logEvent({
-                restoreId,
-                phase: "verified",
-                mismatches,
-                windows: verifiedSnapshots,
-            });
-
-            if (mismatches.length > 0) {
-                notifyMismatch({ restoreId, mismatches });
-            }
-        });
+    logEvent({
+        restoreId,
+        phase: "before",
+        windows: captureSnapshots(matches, captureState),
     });
 
-    return restoreId;
+    await Promise.all(matches.map((match) => restoreWindow(match, context)));
+
+    if (!isCancelled()) {
+        // Give clients a moment to settle anything still in flight.
+        await sleep(verifyDelayMs);
+    }
+
+    if (isCancelled()) {
+        logEvent({ restoreId, phase: "cancelled" });
+        return { restoreId, cancelled: true, mismatches: [] };
+    }
+
+    const snapshots = captureSnapshots(matches, captureState);
+    // Windows closed while the restore was running are not mismatches.
+    const openSnapshots = snapshots.filter((snapshot) => snapshot.actual);
+    const mismatches = findRestoreMismatches(openSnapshots, { tolerancePx });
+
+    logEvent({
+        restoreId,
+        phase: "verified",
+        mismatches,
+        windows: snapshots,
+    });
+
+    if (mismatches.length > 0) {
+        notifyMismatch({ restoreId, mismatches });
+    }
+
+    return { restoreId, cancelled: false, mismatches };
 }

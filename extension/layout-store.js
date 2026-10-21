@@ -17,13 +17,24 @@ export function saveStore(path, store) {
 }
 
 export function loadStore(path, currentEnvironment = null) {
-    const [ok, contents] = GLib.file_get_contents(path);
-    if (!ok) {
-        return createEmptyStore();
+    let contents;
+    try {
+        [, contents] = GLib.file_get_contents(path);
+    } catch (error) {
+        // GJS throws instead of returning ok=false.
+        if (error instanceof GLib.Error && error.matches(GLib.file_error_quark(), GLib.FileError.NOENT)) {
+            return createEmptyStore();
+        }
+        throw error;
     }
 
     const text = new TextDecoder().decode(contents);
-    const parsed = JSON.parse(text);
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    } catch (error) {
+        throw new Error(`Layout file ${path} is not valid JSON: ${error.message}`);
+    }
 
     if (isVersionTwoStore(parsed)) {
         return parsed;
@@ -33,7 +44,7 @@ export function loadStore(path, currentEnvironment = null) {
         return migrateLegacyLayout(parsed, currentEnvironment);
     }
 
-    throw new Error("Layout file must contain a valid Apps Layout store.");
+    throw new Error(`Layout file ${path} does not contain a valid Apps Layout store.`);
 }
 
 export function createEmptyStore() {
@@ -44,7 +55,7 @@ export function createEmptyStore() {
 }
 
 export function ensureEnvironment(store, environment) {
-    if (!store.environments[environment.key]) {
+    if (!Object.hasOwn(store.environments, environment.key)) {
         store.environments[environment.key] = {
             label: environment.label,
             defaultLayout: null,
@@ -57,7 +68,14 @@ export function ensureEnvironment(store, environment) {
     return entry;
 }
 
+export function validateLayoutName(layoutName) {
+    if (layoutName in Object.prototype) {
+        throw new Error(`"${layoutName}" cannot be used as a layout name.`);
+    }
+}
+
 export function saveNamedLayout(store, environment, layoutName, apps, setAsDefault = false) {
+    validateLayoutName(layoutName);
     const environmentEntry = ensureEnvironment(store, environment);
     environmentEntry.layouts[layoutName] = {
         updatedAt: new Date().toISOString(),
@@ -89,12 +107,16 @@ export function getDefaultLayoutName(store, environmentKey) {
 }
 
 export function getNamedLayout(store, environmentKey, layoutName) {
-    const environmentEntry = store.environments[environmentKey];
+    const environmentEntry = Object.hasOwn(store.environments, environmentKey)
+        ? store.environments[environmentKey]
+        : null;
     if (!environmentEntry) {
         throw new Error("No layouts are saved for the current environment.");
     }
 
-    const layout = environmentEntry.layouts[layoutName];
+    const layout = Object.hasOwn(environmentEntry.layouts, layoutName)
+        ? environmentEntry.layouts[layoutName]
+        : null;
     if (!layout) {
         throw new Error(`Layout ${layoutName} does not exist for the current environment.`);
     }

@@ -43,7 +43,7 @@ function normalizeMonitor(monitor, index) {
 
     return {
         index,
-        name: index === primaryMonitorIndex ? `Monitor ${index + 1}` : `Monitor ${index + 1}`,
+        name: `Monitor ${index + 1} (${geometry.width}x${geometry.height})`,
         x: geometry.x,
         y: geometry.y,
         width: geometry.width,

@@ -1,4 +1,5 @@
 import Clutter from "gi://Clutter";
+import GLib from "gi://GLib";
 import GObject from "gi://GObject";
 import St from "gi://St";
 
@@ -17,9 +18,14 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
         super(0.5, "Apps Layout");
 
         this._callbacks = callbacks;
-        this._environmentLabel = "";
-        this._layouts = [];
-        this._defaultLayout = null;
+        this._state = {
+            environmentLabel: "",
+            layouts: [],
+            defaultLayout: null,
+            layoutApps: {},
+            error: null,
+        };
+        this._refreshSourceId = 0;
 
         const icon = new St.Icon({
             icon_name: "view-grid-symbolic",
@@ -34,21 +40,15 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
         });
     }
 
-    setState({ environmentLabel, layouts, defaultLayout }) {
-        this._environmentLabel = environmentLabel;
-        this._layouts = layouts;
-        this._defaultLayout = defaultLayout;
+    setState(state) {
+        this._state = state;
         this._rebuildMenu();
     }
 
     _rebuildMenu() {
         this.menu.removeAll();
 
-        const model = buildMenuModel({
-            environmentLabel: this._environmentLabel,
-            layouts: this._layouts,
-            defaultLayout: this._defaultLayout,
-        });
+        const model = buildMenuModel(this._state);
 
         for (const item of model) {
             switch (item.type) {
@@ -62,7 +62,7 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                     this._addActionItem(item);
                     break;
                 case "layouts":
-                    this._addLayoutsMenu(item.layouts, item.defaultLayout);
+                    this._addLayoutsMenu(item.layouts);
                     break;
                 case "captureAs":
                     this._addCaptureAsMenu();
@@ -87,15 +87,14 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                     this._invoke(() => this._callbacks.launchApps());
                     break;
                 case "refreshState":
-                    this._invoke(() => this._callbacks.refreshState());
-                    this._refreshState();
+                    this._queueRefresh();
                     break;
                 case "restoreDefault":
                     this._invoke(() => this._callbacks.restoreDefault());
                     break;
                 case "captureDefault":
                     this._invoke(() => this._callbacks.captureDefault());
-                    this._refreshState();
+                    this._queueRefresh();
                     break;
             }
         });
@@ -105,20 +104,36 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
         }
     }
 
-    _addLayoutsMenu(layouts, defaultLayout) {
+    _addLayoutsMenu(layouts) {
         const layoutsSubMenu = new PopupMenu.PopupSubMenuMenuItem("Layouts");
         if (layouts.length === 0) {
             const emptyItem = new PopupMenu.PopupMenuItem("No layouts saved");
             emptyItem.setSensitive(false);
             layoutsSubMenu.menu.addMenuItem(emptyItem);
-        } else {
-            for (const layoutName of layouts) {
-                const label = layoutName === defaultLayout ? `${layoutName} (default)` : layoutName;
-                layoutsSubMenu.menu.addAction(label, () => {
-                    this._invoke(() => this._callbacks.restoreNamed(layoutName));
-                });
-            }
         }
+
+        layouts.forEach((layout, index) => {
+            if (index > 0) {
+                layoutsSubMenu.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            }
+
+            const label = layout.isDefault ? `Restore ${layout.name} (default)` : `Restore ${layout.name}`;
+            layoutsSubMenu.menu.addAction(label, () => {
+                this._invoke(() => this._callbacks.restoreNamed(layout.name));
+            });
+
+            for (const app of layout.apps) {
+                const text = app.open ? `${app.name} — ${app.detail}` : `${app.name} — ${app.detail} (not open)`;
+                const appItem = new PopupMenu.PopupMenuItem(text, {
+                    reactive: false,
+                    can_focus: false,
+                    style_class: "apps-layout-app-row",
+                });
+                // A dot marks the apps a restore would move right now.
+                appItem.setOrnament(app.open ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NO_DOT);
+                layoutsSubMenu.menu.addMenuItem(appItem);
+            }
+        });
 
         this.menu.addMenuItem(layoutsSubMenu);
     }
@@ -159,7 +174,7 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
             this._invoke(() => this._callbacks.captureNamed(layoutName));
             entry.set_text("");
             captureAs.menu.close();
-            this._refreshState();
+            this._queueRefresh();
         };
 
         saveButton.connect("clicked", submit);
@@ -204,12 +219,40 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
 
     _captureFocusedWindowTo(layoutName) {
         this._invoke(() => this._callbacks.captureFocusedToNamed(layoutName));
+        this._queueRefresh();
+    }
+
+    refresh() {
         this._refreshState();
     }
 
     _refreshState() {
-        const state = this._callbacks.getMenuState();
-        this.setState(state);
+        try {
+            this.setState(this._callbacks.getMenuState());
+        } catch (error) {
+            logError(error, "Apps Layout failed to read the menu state");
+            this.setState({
+                environmentLabel: "unknown",
+                layouts: [],
+                defaultLayout: null,
+                layoutApps: {},
+                error: error.message ?? String(error),
+            });
+        }
+    }
+
+    // Rebuilding the menu destroys its items, so never do it from inside an
+    // item's own activate handler.
+    _queueRefresh() {
+        if (this._refreshSourceId) {
+            return;
+        }
+
+        this._refreshSourceId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._refreshSourceId = 0;
+            this._refreshState();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _invoke(callback) {
@@ -222,6 +265,11 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
     }
 
     destroy() {
+        if (this._refreshSourceId) {
+            GLib.source_remove(this._refreshSourceId);
+            this._refreshSourceId = 0;
+        }
+
         super.destroy();
     }
 }

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test",
+    "test": "node --import tsx --test",
     "capture": "tsx src/cli.ts capture",
     "restore": "tsx src/cli.ts restore"
   },

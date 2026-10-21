@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildMenuModel } from "../extension/menu-model.js";
+import { buildMenuModel, describeLayoutEntry } from "../extension/menu-model.js";
 
 test("buildMenuModel includes a manual refresh action without persistence side effects", () => {
     const model = buildMenuModel({
@@ -32,4 +32,51 @@ test("buildMenuModel exposes focused-window capture targets", () => {
         layouts: ["default", "work"],
         defaultLayout: "work",
     });
+});
+
+test("buildMenuModel lists the apps of each layout", () => {
+    const apps = [{ appClass: "kitty", name: "kitty", detail: "Monitor 1 · workspace 1 · maximized", open: true }];
+    const model = buildMenuModel({
+        environmentLabel: "Monitor 1",
+        layouts: ["default", "work"],
+        defaultLayout: "work",
+        layoutApps: { work: apps },
+    });
+
+    const layouts = model.find((item) => item.type === "layouts");
+    assert.deepEqual(layouts.layouts, [
+        { name: "default", isDefault: false, apps: [] },
+        { name: "work", isDefault: true, apps },
+    ]);
+});
+
+test("buildMenuModel shows a layout file error", () => {
+    const model = buildMenuModel({
+        environmentLabel: "Monitor 1",
+        layouts: [],
+        defaultLayout: null,
+        error: "Layout file is not valid JSON",
+    });
+
+    assert.deepEqual(model[1], { type: "label", text: "⚠ Layout file is not valid JSON" });
+});
+
+test("describeLayoutEntry summarizes monitor, workspace and size", () => {
+    const entry = {
+        rect: { x: 0, y: 0, width: 1200, height: 900 },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    assert.equal(describeLayoutEntry(entry), "Monitor 2 · workspace 1 · 1200×900");
+    assert.equal(
+        describeLayoutEntry({ ...entry, maximizeHorizontally: true, maximizeVertically: true, workspace: -1 }),
+        "Monitor 2 · all workspaces · maximized",
+    );
+    assert.equal(
+        describeLayoutEntry({ ...entry, maximizeVertically: true }),
+        "Monitor 2 · workspace 1 · maximized vertically",
+    );
 });

@@ -1,9 +1,41 @@
-export function buildMenuModel({ environmentLabel, layouts, defaultLayout }) {
-    return [
+export function describeLayoutEntry(entry) {
+    const parts = [`Monitor ${entry.monitor + 1}`];
+
+    if (entry.workspace >= 0) {
+        parts.push(`workspace ${entry.workspace + 1}`);
+    } else {
+        parts.push("all workspaces");
+    }
+
+    if (entry.maximizeHorizontally && entry.maximizeVertically) {
+        parts.push("maximized");
+    } else if (entry.maximizeHorizontally) {
+        parts.push("maximized horizontally");
+    } else if (entry.maximizeVertically) {
+        parts.push("maximized vertically");
+    } else {
+        parts.push(`${entry.rect.width}×${entry.rect.height}`);
+    }
+
+    return parts.join(" · ");
+}
+
+export function buildMenuModel({ environmentLabel, layouts, defaultLayout, layoutApps = {}, error = null }) {
+    const model = [
         {
             type: "label",
             text: `Environment: ${environmentLabel}`,
         },
+    ];
+
+    if (error) {
+        model.push({
+            type: "label",
+            text: `⚠ ${error}`,
+        });
+    }
+
+    model.push(
         {
             type: "separator",
         },
@@ -28,8 +60,11 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout }) {
         },
         {
             type: "layouts",
-            layouts,
-            defaultLayout,
+            layouts: layouts.map((name) => ({
+                name,
+                isDefault: name === defaultLayout,
+                apps: layoutApps[name] ?? [],
+            })),
         },
         {
             type: "separator",
@@ -47,5 +82,7 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout }) {
             layouts,
             defaultLayout,
         },
-    ];
+    );
+
+    return model;
 }

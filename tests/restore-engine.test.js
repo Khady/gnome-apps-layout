@@ -1,191 +1,233 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { findRestoreMismatches, runPhasedRestore } from "../extension/restore-engine.js";
+import { findRestoreMismatches, runRestore } from "../extension/restore-engine.js";
 
-function createFakeWindow(overrides = {}) {
-    return {
-        state: {
-            rect: {
-                x: 10,
-                y: 20,
-                width: 800,
-                height: 600,
-            },
-            maximizeHorizontally: false,
-            maximizeVertically: false,
-            workspace: 0,
-            monitor: 0,
-            ...overrides,
-        },
-    };
+const MONITORS = [
+    { x: 0, y: 0, width: 1000, height: 800 },
+    { x: 1000, y: 0, width: 1000, height: 800 },
+];
+
+function monitorFor(rect) {
+    const centerX = rect.x + rect.width / 2;
+    return MONITORS.findIndex((monitor) => centerX >= monitor.x && centerX < monitor.x + monitor.width);
 }
 
-function cloneState(window) {
-    return structuredClone(window.state);
-}
-
-function flushNext(queue) {
-    const next = queue.shift();
-    assert.ok(next, "expected a scheduled callback");
-    next.callback();
-    return next;
-}
-
-test("runPhasedRestore performs relocation before geometry and records every phase in debug mode", () => {
-    const queue = [];
+/**
+ * Mimics a Wayland client under Mutter: maximize flags flip immediately, but
+ * the frame rect only changes once the client acks the configure, and
+ * maximizing uses the monitor the window is on when it is requested.
+ */
+function createHarness({ latencyMs = 60 } = {}) {
+    let now = 0;
+    const pending = [];
     const operations = [];
     const logs = [];
     const notifications = [];
-    const target = {
-        rect: { x: 100, y: 200, width: 1200, height: 900 },
-        maximizeHorizontally: true,
-        maximizeVertically: false,
-        workspace: 2,
-        monitor: 1,
+
+    const later = (apply) => pending.push({ at: now + latencyMs, apply });
+
+    const harness = {
+        operations,
+        logs,
+        notifications,
+        get now() {
+            return now;
+        },
+        async sleep(delayMs) {
+            now += delayMs;
+            pending.sort((left, right) => left.at - right.at);
+            while (pending.length > 0 && pending[0].at <= now) {
+                pending.shift().apply();
+            }
+        },
+        createWindow({ rect, maximizeHorizontally = false, maximizeVertically = false, workspace = 0, savedRect = rect }) {
+            return {
+                rect: { ...rect },
+                savedRect: { ...savedRect },
+                maximizeHorizontally,
+                maximizeVertically,
+                workspace,
+                closed: false,
+                ignoreGeometry: null,
+                state() {
+                    if (this.closed) {
+                        return null;
+                    }
+                    return {
+                        rect: { ...this.rect },
+                        maximizeHorizontally: this.maximizeHorizontally,
+                        maximizeVertically: this.maximizeVertically,
+                        workspace: this.workspace,
+                        monitor: monitorFor(this.rect),
+                    };
+                },
+            };
+        },
+        restoreOptions(overrides = {}) {
+            return {
+                captureState: (window) => window.state(),
+                moveToWorkspace(window, entry) {
+                    operations.push("moveToWorkspace");
+                    window.workspace = entry.workspace;
+                },
+                clearMaximize(window) {
+                    operations.push("clearMaximize");
+                    window.maximizeHorizontally = false;
+                    window.maximizeVertically = false;
+                    const savedRect = { ...window.savedRect };
+                    later(() => {
+                        window.rect = savedRect;
+                    });
+                },
+                moveToMonitor(window, entry) {
+                    operations.push("moveToMonitor");
+                    later(() => {
+                        window.rect = { ...MONITORS[entry.monitor] };
+                    });
+                },
+                applyGeometry(window, entry) {
+                    operations.push("applyGeometry");
+                    const rect = window.ignoreGeometry ? window.ignoreGeometry(entry.rect) : { ...entry.rect };
+                    later(() => {
+                        window.rect = rect;
+                    });
+                },
+                applyMaximize(window, entry) {
+                    operations.push("applyMaximize");
+                    window.maximizeHorizontally = entry.maximizeHorizontally;
+                    window.maximizeVertically = entry.maximizeVertically;
+                    const monitor = MONITORS[monitorFor(window.rect)];
+                    const rect = { ...window.rect };
+                    if (entry.maximizeHorizontally) {
+                        rect.x = monitor.x;
+                        rect.width = monitor.width;
+                    }
+                    if (entry.maximizeVertically) {
+                        rect.y = monitor.y;
+                        rect.height = monitor.height;
+                    }
+                    later(() => {
+                        window.rect = rect;
+                    });
+                },
+                sleep: (delayMs) => harness.sleep(delayMs),
+                logEvent: (event) => logs.push(event),
+                notifyMismatch: (payload) => notifications.push(payload),
+                createRestoreId: () => "restore-test",
+                tolerancePx: 0,
+                pollIntervalMs: 10,
+                stepTimeoutMs: 500,
+                unmaximizeTimeoutMs: 200,
+                verifyDelayMs: 50,
+                ...overrides,
+            };
+        },
     };
-    const window = createFakeWindow({
+
+    return harness;
+}
+
+test("runRestore waits for the new geometry to land before maximizing on the target monitor", async () => {
+    const harness = createHarness();
+    // Maximized on monitor 0, with a pre-maximize rect also on monitor 0.
+    const window = harness.createWindow({
+        rect: { ...MONITORS[0] },
         maximizeHorizontally: true,
-        workspace: 0,
-        monitor: 0,
+        maximizeVertically: true,
+        savedRect: { x: 100, y: 100, width: 400, height: 300 },
     });
-
-    runPhasedRestore({
-        matches: [{
-            appClass: "firefox",
-            entry: target,
-            window,
-        }],
-        captureState: cloneState,
-        clearMaximize(currentWindow) {
-            operations.push("clearMaximize");
-            currentWindow.state.maximizeHorizontally = false;
-            currentWindow.state.maximizeVertically = false;
-        },
-        moveToTarget(currentWindow, entry) {
-            operations.push("moveToTarget");
-            currentWindow.state.monitor = entry.monitor;
-            currentWindow.state.workspace = entry.workspace;
-        },
-        applyGeometry(currentWindow, entry) {
-            operations.push("applyGeometry");
-            currentWindow.state.rect = structuredClone(entry.rect);
-        },
-        applyMaximize(currentWindow, entry) {
-            operations.push("applyMaximize");
-            currentWindow.state.maximizeHorizontally = entry.maximizeHorizontally;
-            currentWindow.state.maximizeVertically = entry.maximizeVertically;
-        },
-        schedule(delayMs, callback) {
-            queue.push({ delayMs, callback });
-        },
-        logEvent(event) {
-            logs.push(event);
-        },
-        notifyMismatch(payload) {
-            notifications.push(payload);
-        },
-        createRestoreId: () => "restore-test-1",
-        debug: true,
-        settleDelayMs: 25,
-        verifyDelayMs: 50,
-        tolerancePx: 0,
-    });
-
-    assert.deepEqual(operations, ["clearMaximize", "moveToTarget"]);
-    assert.deepEqual(logs.map((event) => event.phase), [
-        "before",
-        "after-clear-maximize",
-        "after-relocation",
-    ]);
-    assert.equal(queue.length, 1);
-    assert.equal(queue[0].delayMs, 25);
-
-    flushNext(queue);
-
-    assert.deepEqual(operations, [
-        "clearMaximize",
-        "moveToTarget",
-        "applyGeometry",
-        "applyMaximize",
-    ]);
-    assert.deepEqual(logs.map((event) => event.phase), [
-        "before",
-        "after-clear-maximize",
-        "after-relocation",
-        "after-geometry",
-        "after-maximize",
-    ]);
-    assert.equal(queue.length, 1);
-    assert.equal(queue[0].delayMs, 50);
-
-    flushNext(queue);
-
-    assert.deepEqual(logs.map((event) => event.phase), [
-        "before",
-        "after-clear-maximize",
-        "after-relocation",
-        "after-geometry",
-        "after-maximize",
-        "verified",
-    ]);
-    assert.equal(notifications.length, 0);
-    assert.deepEqual(window.state, target);
-});
-
-test("runPhasedRestore notifies when the verified state still differs from the target", () => {
-    const queue = [];
-    const notifications = [];
     const target = {
-        rect: { x: 100, y: 200, width: 1200, height: 900 },
-        maximizeHorizontally: false,
+        rect: { x: 1000, y: 100, width: 1000, height: 500 },
+        maximizeHorizontally: true,
         maximizeVertically: false,
         workspace: 1,
         monitor: 1,
     };
-    const window = createFakeWindow();
 
-    runPhasedRestore({
-        matches: [{
-            appClass: "slack",
-            entry: target,
-            window,
-        }],
-        captureState: cloneState,
-        clearMaximize() {},
-        moveToTarget(currentWindow, entry) {
-            currentWindow.state.monitor = entry.monitor;
-            currentWindow.state.workspace = entry.workspace;
-        },
-        applyGeometry(currentWindow, entry) {
-            currentWindow.state.rect = {
-                ...entry.rect,
-                x: entry.rect.x + 40,
-            };
-        },
-        applyMaximize() {},
-        schedule(delayMs, callback) {
-            queue.push({ delayMs, callback });
-        },
-        logEvent() {},
-        notifyMismatch(payload) {
-            notifications.push(payload);
-        },
-        createRestoreId: () => "restore-test-2",
-        debug: false,
-        settleDelayMs: 5,
-        verifyDelayMs: 5,
-        tolerancePx: 8,
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "slack", entry: target, window }],
+    }));
+
+    assert.deepEqual(harness.operations, ["clearMaximize", "applyGeometry", "applyMaximize", "moveToWorkspace"]);
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+    assert.equal(harness.notifications.length, 0);
+});
+
+test("runRestore moves a maximized window between monitors without unmaximizing it", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({
+        rect: { ...MONITORS[0] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        savedRect: { x: 100, y: 100, width: 400, height: 300 },
     });
+    const target = {
+        rect: { ...MONITORS[1] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        workspace: 0,
+        monitor: 1,
+    };
 
-    flushNext(queue);
-    flushNext(queue);
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "brave-browser", entry: target, window }],
+    }));
 
-    assert.equal(notifications.length, 1);
-    assert.equal(notifications[0].restoreId, "restore-test-2");
-    assert.equal(notifications[0].mismatches.length, 1);
-    assert.equal(notifications[0].mismatches[0].appClass, "slack");
-    assert.deepEqual(notifications[0].mismatches[0].differences, {
+    assert.deepEqual(harness.operations, ["moveToMonitor", "moveToWorkspace"]);
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+});
+
+test("runRestore logs every step in debug mode", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { x: 0, y: 0, width: 400, height: 300 } });
+    const target = {
+        rect: { x: 1100, y: 0, width: 500, height: 800 },
+        maximizeHorizontally: false,
+        maximizeVertically: true,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "kitty", entry: target, window }],
+        debug: true,
+    }));
+
+    assert.deepEqual(
+        harness.logs.map((event) => (event.phase === "step" ? `step:${event.step}:${event.settled}` : event.phase)),
+        ["before", "step:geometry:true", "step:maximize:true", "verified"],
+    );
+});
+
+test("runRestore reports a mismatch when a window never reaches its target", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { x: 0, y: 0, width: 400, height: 300 } });
+    window.ignoreGeometry = (rect) => ({ ...rect, x: rect.x + 40 });
+    const target = {
+        rect: { x: 100, y: 200, width: 600, height: 500 },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        workspace: 0,
+        monitor: 0,
+    };
+
+    await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "slack", entry: target, window }],
+        tolerancePx: 8,
+    }));
+
+    // The step gave up after its timeout rather than verifying too early.
+    assert.ok(harness.now >= 500);
+    const unsettled = harness.logs.find((event) => event.phase === "step");
+    assert.equal(unsettled.step, "geometry");
+    assert.equal(unsettled.settled, false);
+
+    assert.equal(harness.notifications.length, 1);
+    assert.equal(harness.notifications[0].restoreId, "restore-test");
+    assert.deepEqual(harness.notifications[0].mismatches[0].differences, {
         rect: {
             x: {
                 expected: 100,
@@ -193,6 +235,68 @@ test("runPhasedRestore notifies when the verified state still differs from the t
             },
         },
     });
+});
+
+test("runRestore stops touching windows once cancelled", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({
+        rect: { ...MONITORS[0] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        savedRect: { x: 100, y: 100, width: 400, height: 300 },
+    });
+    let cancelled = false;
+    const options = harness.restoreOptions({
+        matches: [{
+            appClass: "kitty",
+            entry: {
+                rect: { x: 1000, y: 0, width: 500, height: 400 },
+                maximizeHorizontally: false,
+                maximizeVertically: false,
+                workspace: 0,
+                monitor: 1,
+            },
+            window,
+        }],
+        isCancelled: () => cancelled,
+    });
+    const clearMaximize = options.clearMaximize;
+    options.clearMaximize = (...args) => {
+        clearMaximize(...args);
+        cancelled = true;
+    };
+
+    const result = await runRestore(options);
+
+    assert.equal(result.cancelled, true);
+    assert.deepEqual(harness.operations, ["clearMaximize"]);
+    assert.equal(harness.notifications.length, 0);
+});
+
+test("runRestore does not report windows closed during the restore", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { x: 0, y: 0, width: 400, height: 300 } });
+    const options = harness.restoreOptions({
+        matches: [{
+            appClass: "discord",
+            entry: {
+                rect: { x: 100, y: 100, width: 400, height: 300 },
+                maximizeHorizontally: false,
+                maximizeVertically: false,
+                workspace: 0,
+                monitor: 0,
+            },
+            window,
+        }],
+    });
+    options.applyGeometry = () => {
+        window.closed = true;
+    };
+
+    const result = await runRestore(options);
+
+    assert.deepEqual(result.mismatches, []);
+    assert.equal(harness.notifications.length, 0);
 });
 
 test("findRestoreMismatches tolerates small geometry drift but flags monitor and maximize mismatches", () => {
@@ -251,4 +355,47 @@ test("findRestoreMismatches tolerates small geometry drift but flags monitor and
             monitor: 0,
         },
     }]);
+});
+
+test("findRestoreMismatches treats windows on all workspaces as being on any workspace", () => {
+    const entry = {
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+        maximizeHorizontally: false,
+        maximizeVertically: false,
+        workspace: -1,
+        monitor: 0,
+    };
+
+    assert.deepEqual(findRestoreMismatches([{
+        appClass: "pip",
+        entry,
+        actual: { ...entry, workspace: 3 },
+    }]), []);
+    assert.deepEqual(findRestoreMismatches([{
+        appClass: "secondary-monitor",
+        entry: { ...entry, workspace: 0 },
+        actual: entry,
+    }]), []);
+});
+
+test("runRestore does not wait for a clamped size before maximizing", async () => {
+    const harness = createHarness();
+    const window = harness.createWindow({ rect: { x: 100, y: 100, width: 400, height: 300 } });
+    // Mutter clamps an unmaximized window that is as large as the monitor.
+    window.ignoreGeometry = (rect) => ({ ...rect, height: rect.height - 32 });
+    const target = {
+        rect: { ...MONITORS[1] },
+        maximizeHorizontally: true,
+        maximizeVertically: true,
+        workspace: 0,
+        monitor: 1,
+    };
+
+    const result = await runRestore(harness.restoreOptions({
+        matches: [{ appClass: "obsidian", entry: target, window }],
+    }));
+
+    assert.deepEqual(window.state(), target);
+    assert.deepEqual(result.mismatches, []);
+    assert.ok(harness.now < 500, `took ${harness.now}ms, expected no step timeout`);
 });

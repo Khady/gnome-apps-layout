@@ -2,10 +2,12 @@ import GLib from "gi://GLib";
 import Meta from "gi://Meta";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 
-import { runPhasedRestore } from "./restore-engine.js";
+import { runRestore } from "./restore-engine.js";
 
-const RESTORE_SETTLE_DELAY_MS = 150;
-const RESTORE_VERIFY_DELAY_MS = 150;
+const RESTORE_POLL_INTERVAL_MS = 20;
+const RESTORE_STEP_TIMEOUT_MS = 1500;
+const RESTORE_UNMAXIMIZE_TIMEOUT_MS = 500;
+const RESTORE_VERIFY_DELAY_MS = 100;
 const RESTORE_TOLERANCE_PX = 16;
 const RESTORE_DEBUG_FLAG_PATH = GLib.build_filenamev([
     GLib.get_user_config_dir(),
@@ -13,12 +15,33 @@ const RESTORE_DEBUG_FLAG_PATH = GLib.build_filenamev([
     "debug-restore",
 ]);
 
+let activeRestore = null;
+
 function getWindowActors() {
     return global.get_window_actors();
 }
 
 function getMetaWindow(actor) {
     return actor.meta_window;
+}
+
+/**
+ * Only top-level application windows are part of a layout. Dialogs and other
+ * windows with a parent follow their parent and are left alone.
+ */
+function isLayoutWindow(window) {
+    return Boolean(
+        window &&
+        !window.skip_taskbar &&
+        window.get_window_type() === Meta.WindowType.NORMAL &&
+        !window.get_transient_for(),
+    );
+}
+
+function listLayoutWindows() {
+    return getWindowActors()
+        .map((actor) => getMetaWindow(actor))
+        .filter((window) => isLayoutWindow(window));
 }
 
 function getFrameRect(window) {
@@ -32,6 +55,10 @@ function getFrameRect(window) {
 }
 
 function getWorkspaceIndex(window) {
+    if (window.is_on_all_workspaces()) {
+        return -1;
+    }
+
     const workspace = window.get_workspace();
     return workspace ? workspace.index() : -1;
 }
@@ -51,25 +78,6 @@ function getWindowInfo(window) {
         maximizeVertically: Boolean(window.maximized_vertically),
         workspace: getWorkspaceIndex(window),
         monitor: window.get_monitor(),
-        hasFocus: window.has_focus(),
-    };
-}
-
-function getRestoreState(window) {
-    const info = getWindowInfo(window);
-    if (!info) {
-        return null;
-    }
-
-    return {
-        id: info.id,
-        appClass: info.appClass,
-        title: info.title,
-        rect: info.rect,
-        maximizeHorizontally: info.maximizeHorizontally,
-        maximizeVertically: info.maximizeVertically,
-        workspace: info.workspace,
-        monitor: info.monitor,
     };
 }
 
@@ -89,18 +97,12 @@ function getFocusedWindow() {
         ? display.get_focus_window()
         : display.focus_window;
 
-    if (focusedWindow && !focusedWindow.skip_taskbar) {
-        return focusedWindow;
+    if (!focusedWindow) {
+        return null;
     }
 
-    for (const actor of getWindowActors()) {
-        const window = getMetaWindow(actor);
-        if (window && !window.skip_taskbar && window.has_focus()) {
-            return window;
-        }
-    }
-
-    return null;
+    // A focused dialog stands for the application window it belongs to.
+    return focusedWindow.find_root_ancestor() ?? focusedWindow;
 }
 
 function isRestoreDebugEnabled() {
@@ -116,25 +118,14 @@ function logRestoreEvent(event) {
 }
 
 function notifyRestoreMismatch({ restoreId, mismatches }) {
+    const appClasses = [...new Set(mismatches.map((mismatch) => mismatch.appClass))].join(", ");
     Main.notify(
         "Apps Layout",
-        `Restore mismatch detected for ${mismatches.length} window(s). ID: ${restoreId}. Run: journalctl /usr/bin/gnome-shell --since "10 minutes ago" | grep "${restoreId}"`,
+        `Restore mismatch detected for ${mismatches.length} window(s): ${appClasses}. ID: ${restoreId}. Run: journalctl /usr/bin/gnome-shell --since "10 minutes ago" | grep "${restoreId}"`,
     );
 }
 
-function scheduleRestorePhase(delayMs, callback) {
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
-        try {
-            callback();
-        } catch (error) {
-            logError(error, "Apps Layout scheduled restore phase failed");
-        }
-
-        return GLib.SOURCE_REMOVE;
-    });
-}
-
-function runWindowOperation(window, description, operation) {
+function runWindowOperation(description, operation) {
     try {
         operation();
     } catch (error) {
@@ -142,33 +133,80 @@ function runWindowOperation(window, description, operation) {
     }
 }
 
-export function captureCurrentLayout() {
-    const grouped = new Map();
-
-    for (const actor of getWindowActors()) {
-        const window = getMetaWindow(actor);
-        if (!window || window.skip_taskbar) {
-            continue;
-        }
-
-        const info = getWindowInfo(window);
-        if (!info) {
-            continue;
-        }
-
-        const appWindows = grouped.get(info.appClass) ?? [];
-        appWindows.push(info);
-        grouped.set(info.appClass, appWindows);
+class RestoreSession {
+    constructor() {
+        this.cancelled = false;
+        this._timeouts = new Map();
+        this._signals = [];
+        this._closedWindows = new Set();
     }
 
-    const layout = {};
-    for (const [appClass, windows] of grouped.entries()) {
-        const selected = windows.find(window => window.hasFocus) ?? windows[0];
-        if (!selected) {
-            continue;
-        }
+    sleep(delayMs) {
+        return new Promise((resolve) => {
+            if (this.cancelled) {
+                resolve();
+                return;
+            }
 
-        layout[appClass] = getLayoutEntry(selected);
+            const sourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                this._timeouts.delete(sourceId);
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            });
+            this._timeouts.set(sourceId, resolve);
+        });
+    }
+
+    trackWindow(window) {
+        const signalId = window.connect("unmanaged", () => this._closedWindows.add(window));
+        this._signals.push({ window, signalId });
+    }
+
+    isClosed(window) {
+        return this._closedWindows.has(window);
+    }
+
+    cancel() {
+        this.cancelled = true;
+        // Resolve pending sleeps so the restore unwinds instead of hanging.
+        for (const [sourceId, resolve] of this._timeouts) {
+            GLib.source_remove(sourceId);
+            resolve();
+        }
+        this._timeouts.clear();
+    }
+
+    dispose() {
+        for (const { window, signalId } of this._signals) {
+            window.disconnect(signalId);
+        }
+        this._signals = [];
+    }
+}
+
+export function cancelRestore() {
+    if (activeRestore) {
+        activeRestore.cancel();
+        activeRestore = null;
+    }
+}
+
+export function captureCurrentLayout() {
+    // Most recently used first, so each app is captured from the window the
+    // user touched last.
+    const windows = listLayoutWindows()
+        .sort((left, right) => right.get_user_time() - left.get_user_time());
+
+    const layout = {};
+    for (const window of windows) {
+        const info = getWindowInfo(window);
+        if (info && !(info.appClass in layout)) {
+            layout[info.appClass] = getLayoutEntry(info);
+        }
+    }
+
+    if (Object.keys(layout).length === 0) {
+        throw new Error("No application windows are open to capture.");
     }
 
     return layout;
@@ -176,8 +214,8 @@ export function captureCurrentLayout() {
 
 export function captureFocusedWindow() {
     const window = getFocusedWindow();
-    if (!window) {
-        throw new Error("No focused window is available to capture.");
+    if (!isLayoutWindow(window)) {
+        throw new Error("No focused application window is available to capture.");
     }
 
     const info = getWindowInfo(window);
@@ -191,71 +229,112 @@ export function captureFocusedWindow() {
     };
 }
 
+export function getOpenAppClasses() {
+    const appClasses = new Set();
+    for (const window of listLayoutWindows()) {
+        const appClass = window.get_wm_class();
+        if (appClass) {
+            appClasses.add(appClass);
+        }
+    }
+    return appClasses;
+}
+
 export function restoreLayout(layout) {
     const matches = [];
 
-    for (const actor of getWindowActors()) {
-        const window = getMetaWindow(actor);
-        if (!window || window.skip_taskbar) {
-            continue;
-        }
-
+    for (const window of listLayoutWindows()) {
         const appClass = window.get_wm_class();
-        if (!appClass) {
+        if (!appClass || !Object.hasOwn(layout, appClass)) {
             continue;
         }
 
-        const entry = layout[appClass];
-        if (entry) {
-            matches.push({ window, entry });
-        }
+        matches.push({ window, appClass, entry: layout[appClass] });
     }
 
     if (matches.length === 0) {
-        return;
+        throw new Error("None of the apps in this layout have an open window.");
+    }
+
+    cancelRestore();
+    const session = new RestoreSession();
+    activeRestore = session;
+    for (const match of matches) {
+        session.trackWindow(match.window);
     }
 
     const debug = isRestoreDebugEnabled();
+    const isUsable = (window) => !session.cancelled && !session.isClosed(window);
+    const operate = (description, operation) => (window, entry) => {
+        if (isUsable(window)) {
+            runWindowOperation(description, () => operation(window, entry));
+        }
+    };
 
-    return runPhasedRestore({
-        matches: matches.map((match) => ({
-            ...match,
-            appClass: match.window.get_wm_class() ?? "unknown",
-        })),
-        captureState: (window) => getRestoreState(window),
-        clearMaximize: (window) => runWindowOperation(window, "clear maximize flags during restore", () => {
-            clearMaximizeFlags(window);
-        }),
-        moveToTarget: (window, entry) => runWindowOperation(window, "move a window to its saved monitor or workspace", () => {
-            relocateWindow(window, entry);
-        }),
-        applyGeometry: (window, entry) => runWindowOperation(window, "apply saved window geometry", () => {
-            applyWindowGeometry(window, entry);
-        }),
-        applyMaximize: (window, entry) => runWindowOperation(window, "apply maximize flags after restore", () => {
-            applyMaximizeFlags(window, entry);
-        }),
-        schedule: scheduleRestorePhase,
-        logEvent: (event) => logRestoreEvent({
-            debug,
-            ...event,
-        }),
+    runRestore({
+        matches,
+        captureState: (window) => (session.isClosed(window) ? null : getWindowInfo(window)),
+        clearMaximize: operate("clear maximize flags during restore", clearMaximizeFlags),
+        moveToWorkspace: operate("move a window to its saved workspace", moveToWorkspace),
+        moveToMonitor: operate("move a window to its saved monitor", moveToMonitor),
+        applyGeometry: operate("apply saved window geometry", applyWindowGeometry),
+        applyMaximize: operate("apply maximize flags after restore", applyMaximizeFlags),
+        sleep: (delayMs) => session.sleep(delayMs),
+        isCancelled: () => session.cancelled,
+        logEvent: (event) => logRestoreEvent({ debug, ...event }),
         notifyMismatch: notifyRestoreMismatch,
         createRestoreId,
         debug,
-        settleDelayMs: RESTORE_SETTLE_DELAY_MS,
-        verifyDelayMs: RESTORE_VERIFY_DELAY_MS,
         tolerancePx: RESTORE_TOLERANCE_PX,
-    });
+        pollIntervalMs: RESTORE_POLL_INTERVAL_MS,
+        stepTimeoutMs: RESTORE_STEP_TIMEOUT_MS,
+        unmaximizeTimeoutMs: RESTORE_UNMAXIMIZE_TIMEOUT_MS,
+        verifyDelayMs: RESTORE_VERIFY_DELAY_MS,
+    })
+        .catch((error) => logError(error, "Apps Layout restore failed"))
+        .finally(() => {
+            session.dispose();
+            if (activeRestore === session) {
+                activeRestore = null;
+            }
+        });
 }
 
-function relocateWindow(window, entry) {
-    if (entry.monitor >= 0 && typeof window.move_to_monitor === "function" && window.get_monitor() !== entry.monitor) {
-        window.move_to_monitor(entry.monitor);
+function ensureWorkspaceExists(index) {
+    const workspaceManager = global.workspace_manager;
+    if (index < workspaceManager.get_n_workspaces()) {
+        return true;
     }
 
-    if (entry.workspace >= 0 && getWorkspaceIndex(window) !== entry.workspace) {
-        window.change_workspace_by_index(entry.workspace, false);
+    // With a fixed number of workspaces, growing it would silently change the
+    // user's setting, so only do it with dynamic workspaces.
+    if (!Meta.prefs_get_dynamic_workspaces()) {
+        return false;
+    }
+
+    while (workspaceManager.get_n_workspaces() <= index) {
+        workspaceManager.append_new_workspace(false, global.get_current_time());
+    }
+    return true;
+}
+
+function moveToWorkspace(window, entry) {
+    // -1 means the window was on all workspaces, either pinned by the user or
+    // because it was on a secondary monitor. Leave its workspace alone.
+    if (entry.workspace < 0 || getWorkspaceIndex(window) === entry.workspace) {
+        return;
+    }
+
+    if (!ensureWorkspaceExists(entry.workspace)) {
+        throw new Error(`Workspace ${entry.workspace + 1} does not exist`);
+    }
+
+    window.change_workspace_by_index(entry.workspace, false);
+}
+
+function moveToMonitor(window, entry) {
+    if (entry.monitor >= 0 && entry.monitor < global.display.get_n_monitors()) {
+        window.move_to_monitor(entry.monitor);
     }
 }
 
