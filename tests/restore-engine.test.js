@@ -31,6 +31,16 @@ function createHarness({ latencyMs = 60 } = {}) {
 
     const later = (apply) => pending.push({ at: now + latencyMs, apply });
 
+    const leaveState = (window, savedRect) => {
+        const rect = { ...(window.unplacedRect ?? savedRect) };
+        window.placing = Boolean(window.unplacedRect);
+        window.unplacedRect = null;
+        later(() => {
+            window.rect = rect;
+            window.placing = false;
+        });
+    };
+
     const harness = {
         operations,
         logs,
@@ -53,6 +63,7 @@ function createHarness({ latencyMs = 60 } = {}) {
             workspace = 0,
             savedRect = rect,
             savedFullscreenRect = savedRect,
+            unplacedRect = null,
         }) {
             return {
                 rect: { ...rect },
@@ -64,6 +75,11 @@ function createHarness({ latencyMs = 60 } = {}) {
                 workspace,
                 closed: false,
                 ignoreGeometry: null,
+                // A window the app opened maximized or fullscreen has never
+                // been placed. Mutter places it when it first leaves that
+                // state, ignoring geometry requested in the meantime.
+                unplacedRect: unplacedRect && { ...unplacedRect },
+                placing: false,
                 state() {
                     if (this.closed) {
                         return null;
@@ -90,18 +106,12 @@ function createHarness({ latencyMs = 60 } = {}) {
                     operations.push("clearMaximize");
                     window.maximizeHorizontally = false;
                     window.maximizeVertically = false;
-                    const savedRect = { ...window.savedRect };
-                    later(() => {
-                        window.rect = savedRect;
-                    });
+                    leaveState(window, window.savedRect);
                 },
                 clearFullscreen(window) {
                     operations.push("clearFullscreen");
                     window.fullscreen = false;
-                    const savedRect = { ...window.savedFullscreenRect };
-                    later(() => {
-                        window.rect = savedRect;
-                    });
+                    leaveState(window, window.savedFullscreenRect);
                 },
                 applyFullscreen(window) {
                     operations.push("applyFullscreen");
@@ -124,6 +134,9 @@ function createHarness({ latencyMs = 60 } = {}) {
                 },
                 applyGeometry(window, entry) {
                     operations.push("applyGeometry");
+                    if (window.placing) {
+                        return;
+                    }
                     const rect = window.ignoreGeometry ? window.ignoreGeometry(entry.rect) : { ...entry.rect };
                     later(() => {
                         window.rect = rect;
@@ -346,7 +359,7 @@ test("findRestoreMismatches tolerates small geometry drift but flags monitor and
 
     const withinTolerance = findRestoreMismatches([{
         appClass: "terminal",
-        entry: target,
+        expected: target,
         actual: {
             rect: { x: 104, y: 198, width: 1205, height: 897 },
             maximizeHorizontally: true,
@@ -360,7 +373,7 @@ test("findRestoreMismatches tolerates small geometry drift but flags monitor and
 
     const mismatched = findRestoreMismatches([{
         appClass: "terminal",
-        entry: target,
+        expected: target,
         actual: {
             rect: { x: 104, y: 198, width: 1205, height: 897 },
             maximizeHorizontally: false,
@@ -404,12 +417,12 @@ test("findRestoreMismatches treats windows on all workspaces as being on any wor
 
     assert.deepEqual(findRestoreMismatches([{
         appClass: "pip",
-        entry,
+        expected: entry,
         actual: { ...entry, workspace: 3 },
     }]), []);
     assert.deepEqual(findRestoreMismatches([{
         appClass: "secondary-monitor",
-        entry: { ...entry, workspace: 0 },
+        expected: { ...entry, workspace: 0 },
         actual: entry,
     }]), []);
 });
@@ -548,13 +561,13 @@ test("findRestoreMismatches flags fullscreen but ignores maximize flags under it
 
     assert.deepEqual(findRestoreMismatches([{
         appClass: "mpv",
-        entry,
+        expected: entry,
         actual: { ...entry, maximizeHorizontally: true, maximizeVertically: true },
     }]), []);
 
     assert.deepEqual(findRestoreMismatches([{
         appClass: "mpv",
-        entry,
+        expected: entry,
         actual: { ...entry, fullscreen: false },
     }])[0].differences, { fullscreen: { expected: true, actual: false } });
 
@@ -562,7 +575,32 @@ test("findRestoreMismatches flags fullscreen but ignores maximize flags under it
     const { fullscreen, ...legacy } = entry;
     assert.deepEqual(findRestoreMismatches([{
         appClass: "mpv",
-        entry: legacy,
+        expected: legacy,
         actual: { ...legacy, fullscreen: false },
     }]), []);
+});
+
+test("runRestore waits for a window the app opened maximized or fullscreen to be placed before moving it", async () => {
+    for (const state of [{ maximizeHorizontally: true, maximizeVertically: true }, { fullscreen: true }]) {
+        const harness = createHarness();
+        const window = harness.createWindow({
+            rect: { ...MONITORS[0] },
+            ...state,
+            unplacedRect: { x: 250, y: 216, width: 500, height: 400 },
+        });
+        const target = {
+            rect: { x: 1100, y: 100, width: 500, height: 400 },
+            maximizeHorizontally: false,
+            maximizeVertically: false,
+            workspace: 0,
+            monitor: 1,
+        };
+
+        const result = await runRestore(harness.restoreOptions({
+            matches: [{ appClass: "firefox", entry: target, window }],
+        }));
+
+        assert.deepEqual(window.state(), target);
+        assert.deepEqual(result.mismatches, []);
+    }
 });

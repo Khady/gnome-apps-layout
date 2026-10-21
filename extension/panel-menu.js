@@ -86,9 +86,6 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 case "launchApps":
                     this._invoke(() => this._callbacks.launchApps());
                     break;
-                case "refreshState":
-                    this._queueRefresh();
-                    break;
                 case "restoreDefault":
                     this._invoke(() => this._callbacks.restoreDefault());
                     break;

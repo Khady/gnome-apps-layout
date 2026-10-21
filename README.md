@@ -1,6 +1,6 @@
 # Apps Layout
 
-`apps-layout` is a local GNOME Shell extension plus a thin TypeScript CLI for Fedora GNOME on Wayland. The extension captures and restores app-based layout state directly from GNOME Shell so it can preserve Tactile-managed layouts more faithfully than a geometry-only CLI.
+`apps-layout` is a local GNOME Shell extension for Fedora GNOME on Wayland. It captures and restores app-based layout state directly from GNOME Shell so it can preserve Tactile-managed layouts more faithfully than a geometry-only tool.
 
 ## Constraints
 
@@ -12,24 +12,10 @@
 - A fullscreen window is saved as fullscreen on its monitor. GNOME Shell does not expose the size it had before going fullscreen, so restoring a fullscreen entry only makes the window fullscreen on that monitor and leaves its maximize state as it is.
 - Layouts saved before fullscreen was tracked restore those windows as normal windows the size of the monitor. Capture them again to save them as fullscreen.
 - With dynamic workspaces, restoring to a workspace that does not exist yet creates it. GNOME Shell still removes workspaces that end up empty, so a window can land on a lower workspace than the saved one.
-- The CLI depends on the local GNOME Shell extension from this repository being installed and enabled.
 - Layouts are grouped by the exact current monitor environment.
+- Layouts are stored in `~/.config/apps-layout/layout.json`.
 
 ## Install
-
-Use the pinned Node version first:
-
-```bash
-fnm use 24.14.0
-```
-
-If `fnm` is configured to read [.node-version](/home/louis/Code/github/gnome-apps-layout/.node-version), `fnm use` from the repo root is enough.
-
-Install the CLI dependencies:
-
-```bash
-pnpm install
-```
 
 Install the extension into GNOME Shell's local extensions directory:
 
@@ -64,14 +50,13 @@ The panel icon is the primary UI. It shows:
 
 - the current monitor environment
 - `Launch Apps`
-- `Refresh`
 - `Capture as Default`
 - `Capture As...`
 - `Add Focused Window To...`
 - `Restore Default`
 - a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size, maximize, or fullscreen state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
 
-Use `Refresh` after monitors are added or removed to force the extension to re-read the current environment without changing any saved layout JSON.
+The menu re-reads the monitors and the layout file every time it opens, so it always reflects the current environment.
 
 Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize and fullscreen state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
@@ -112,30 +97,10 @@ When debug mode is enabled, the journal also includes a `step` event for every s
 - Slack
 - Obsidian
 
-Use the default layout file:
+## Tests
+
+The tests cover the restore logic and the menu model, and need no dependencies. With the Node version from [.node-version](/home/louis/Code/github/gnome-apps-layout/.node-version):
 
 ```bash
-pnpm capture
-pnpm restore
-```
-
-In the CLI, `capture` and `restore` operate on the default layout for the current monitor environment. If the extension reports an error, such as no default layout for this environment, the CLI prints it and exits with status 1.
-
-Use a custom layout file:
-
-```bash
-pnpm tsx src/cli.ts --layout /tmp/layout.json capture
-pnpm tsx src/cli.ts --layout /tmp/layout.json restore
-```
-
-Build the CLI:
-
-```bash
-pnpm build
-```
-
-Run tests:
-
-```bash
-pnpm test
+node --test
 ```

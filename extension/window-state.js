@@ -17,14 +17,6 @@ const RESTORE_DEBUG_FLAG_PATH = GLib.build_filenamev([
 
 let activeRestore = null;
 
-function getWindowActors() {
-    return global.get_window_actors();
-}
-
-function getMetaWindow(actor) {
-    return actor.meta_window;
-}
-
 /**
  * Only top-level application windows are part of a layout. Dialogs and other
  * windows with a parent follow their parent and are left alone.
@@ -39,8 +31,8 @@ function isLayoutWindow(window) {
 }
 
 function listLayoutWindows() {
-    return getWindowActors()
-        .map((actor) => getMetaWindow(actor))
+    return global.get_window_actors()
+        .map((actor) => actor.meta_window)
         .filter((window) => isLayoutWindow(window));
 }
 
@@ -94,11 +86,7 @@ function getLayoutEntry(info) {
 }
 
 function getFocusedWindow() {
-    const display = global.display;
-    const focusedWindow = typeof display.get_focus_window === "function"
-        ? display.get_focus_window()
-        : display.focus_window;
-
+    const focusedWindow = global.display.focus_window;
     if (!focusedWindow) {
         return null;
     }
@@ -348,21 +336,7 @@ function applyWindowGeometry(window, entry) {
 }
 
 function clearMaximizeFlags(window) {
-    if (typeof window.get_maximize_flags === "function") {
-        if (window.get_maximize_flags()) {
-            window.set_unmaximize_flags(Meta.MaximizeFlags.BOTH);
-        }
-        return;
-    }
-
-    if (window.get_maximized && window.get_maximized()) {
-        window.unmaximize(Meta.MaximizeFlags.BOTH);
-        return;
-    }
-
-    if (window.maximized_horizontally || window.maximized_vertically) {
-        window.unmaximize(Meta.MaximizeFlags.BOTH);
-    }
+    window.set_unmaximize_flags(Meta.MaximizeFlags.BOTH);
 }
 
 function applyMaximizeFlags(window, entry) {
@@ -371,18 +345,9 @@ function applyMaximizeFlags(window, entry) {
 }
 
 function setMaximizeFlag(window, flag, enabled) {
-    if (typeof window.get_maximize_flags === "function") {
-        if (enabled) {
-            window.set_maximize_flags(flag);
-        } else {
-            window.set_unmaximize_flags(flag);
-        }
-        return;
-    }
-
     if (enabled) {
-        window.maximize(flag);
+        window.set_maximize_flags(flag);
     } else {
-        window.unmaximize(flag);
+        window.set_unmaximize_flags(flag);
     }
 }

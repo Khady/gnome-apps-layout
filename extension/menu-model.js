@@ -47,11 +47,6 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout, layou
             label: "Launch Apps",
         },
         {
-            type: "action",
-            id: "refreshState",
-            label: "Refresh",
-        },
-        {
             type: "separator",
         },
         {

@@ -80,31 +80,23 @@ export function findRestoreMismatches(snapshots, { tolerancePx = 0 } = {}) {
 
     for (const snapshot of snapshots) {
         const differences = {};
-        const expected = snapshot.expected ?? snapshot.entry;
-        const actual = snapshot.actual;
+        const { expected, actual } = snapshot;
 
-        if (!actual) {
-            differences.actual = {
-                expected: "window state",
-                actual: actual ?? null,
-            };
-        } else {
-            compareRect(differences, expected.rect, actual.rect, tolerancePx);
-            // Layouts saved before fullscreen was tracked have no flag.
-            compareField(differences, "fullscreen", isFullscreen(expected), isFullscreen(actual));
-            // A fullscreen window keeps its maximize flags underneath, and a
-            // restore leaves them alone.
-            if (!isFullscreen(expected)) {
-                compareField(differences, "maximizeHorizontally", expected.maximizeHorizontally, actual.maximizeHorizontally);
-                compareField(differences, "maximizeVertically", expected.maximizeVertically, actual.maximizeVertically);
-            }
-            // -1 means "on all workspaces", which includes every specific one.
-            // Windows on secondary monitors are on all workspaces by default.
-            if (expected.workspace >= 0 && actual.workspace >= 0) {
-                compareField(differences, "workspace", expected.workspace, actual.workspace);
-            }
-            compareField(differences, "monitor", expected.monitor, actual.monitor);
+        compareRect(differences, expected.rect, actual.rect, tolerancePx);
+        // Layouts saved before fullscreen was tracked have no flag.
+        compareField(differences, "fullscreen", isFullscreen(expected), isFullscreen(actual));
+        // A fullscreen window keeps its maximize flags underneath, and a
+        // restore leaves them alone.
+        if (!isFullscreen(expected)) {
+            compareField(differences, "maximizeHorizontally", expected.maximizeHorizontally, actual.maximizeHorizontally);
+            compareField(differences, "maximizeVertically", expected.maximizeVertically, actual.maximizeVertically);
         }
+        // -1 means "on all workspaces", which includes every specific one.
+        // Windows on secondary monitors are on all workspaces by default.
+        if (expected.workspace >= 0 && actual.workspace >= 0) {
+            compareField(differences, "workspace", expected.workspace, actual.workspace);
+        }
+        compareField(differences, "monitor", expected.monitor, actual.monitor);
 
         if (Object.keys(differences).length > 0) {
             mismatches.push({
@@ -235,6 +227,10 @@ async function restoreWindowPlacement(match, context, read) {
         return;
     }
 
+    // Leaving fullscreen or maximize has to land before the window is moved.
+    // A window the app opened fullscreen or maximized has never been placed,
+    // and Mutter places it when it first leaves that state, overriding any
+    // geometry requested before then.
     if (isFullscreen(initial)) {
         const left = await runStep(
             "clear-fullscreen",

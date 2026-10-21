@@ -1,12 +1,6 @@
-import Gio from "gi://Gio";
 import Shell from "gi://Shell";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 
-import {
-    APPS_LAYOUT_DBUS_INTERFACE,
-    APPS_LAYOUT_DBUS_NAME,
-    APPS_LAYOUT_DBUS_PATH,
-} from "./dbus-interface.js";
 import { getCurrentEnvironment } from "./environment.js";
 import {
     DEFAULT_LAYOUT_NAME,
@@ -38,49 +32,8 @@ const LAUNCHER_APP_IDS = [
     "md.obsidian.Obsidian.desktop",
 ];
 
-// Errors thrown from these methods are returned to the caller as D-Bus errors,
-// so the CLI can show what went wrong.
-class AppsLayoutService {
-    constructor(extension) {
-        this._extension = extension;
-    }
-
-    Capture(path) {
-        try {
-            this._extension.captureDefaultLayout(path);
-            return true;
-        } catch (error) {
-            logError(error, `Apps Layout D-Bus Capture failed for ${path}`);
-            throw error;
-        }
-    }
-
-    Restore(path) {
-        try {
-            this._extension.restoreDefaultLayout(path);
-            return true;
-        } catch (error) {
-            logError(error, `Apps Layout D-Bus Restore failed for ${path}`);
-            throw error;
-        }
-    }
-}
-
 export default class AppsLayoutExtension extends Extension {
     enable() {
-        this._service = new AppsLayoutService(this);
-        this._dbusObject = Gio.DBusExportedObject.wrapJSObject(
-            APPS_LAYOUT_DBUS_INTERFACE,
-            this._service,
-        );
-        this._dbusObject.export(Gio.DBus.session, APPS_LAYOUT_DBUS_PATH);
-        this._nameId = Gio.DBus.session.own_name(
-            APPS_LAYOUT_DBUS_NAME,
-            Gio.BusNameOwnerFlags.NONE,
-            null,
-            null,
-        );
-
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
             launchApps: () => this.launchConfiguredApps(),
@@ -101,27 +54,14 @@ export default class AppsLayoutExtension extends Extension {
             this._indicator.destroy();
             this._indicator = null;
         }
-
-        if (this._nameId) {
-            Gio.DBus.session.unown_name(this._nameId);
-            this._nameId = null;
-        }
-
-        if (this._dbusObject) {
-            this._dbusObject.flush();
-            this._dbusObject.unexport();
-            this._dbusObject = null;
-        }
-
-        this._service = null;
     }
 
-    getMenuState(path = DEFAULT_LAYOUT_PATH) {
+    getMenuState() {
         const environment = getCurrentEnvironment();
 
         let store;
         try {
-            store = loadStore(path, environment);
+            store = loadStore(DEFAULT_LAYOUT_PATH);
         } catch (error) {
             logError(error, "Apps Layout failed to load the layout file");
             return {
@@ -183,36 +123,36 @@ export default class AppsLayoutExtension extends Extension {
         }
     }
 
-    captureDefaultLayout(path = DEFAULT_LAYOUT_PATH) {
-        this.captureNamedLayout(DEFAULT_LAYOUT_NAME, path, true);
+    captureDefaultLayout() {
+        this.captureNamedLayout(DEFAULT_LAYOUT_NAME, true);
     }
 
-    captureNamedLayout(layoutName, path = DEFAULT_LAYOUT_PATH, setAsDefault = false) {
+    captureNamedLayout(layoutName, setAsDefault = false) {
         const environment = getCurrentEnvironment();
-        const store = loadStore(path, environment);
+        const store = loadStore(DEFAULT_LAYOUT_PATH);
         const layout = captureCurrentLayout();
         saveNamedLayout(store, environment, layoutName, layout, setAsDefault);
-        saveStore(path, store);
+        saveStore(DEFAULT_LAYOUT_PATH, store);
     }
 
-    captureFocusedWindowToNamedLayout(layoutName, path = DEFAULT_LAYOUT_PATH) {
+    captureFocusedWindowToNamedLayout(layoutName) {
         const environment = getCurrentEnvironment();
-        const store = loadStore(path, environment);
+        const store = loadStore(DEFAULT_LAYOUT_PATH);
         const { appClass, entry } = captureFocusedWindow();
         updateNamedLayoutApp(store, environment.key, layoutName, appClass, entry);
-        saveStore(path, store);
+        saveStore(DEFAULT_LAYOUT_PATH, store);
     }
 
-    restoreDefaultLayout(path = DEFAULT_LAYOUT_PATH) {
+    restoreDefaultLayout() {
         const environment = getCurrentEnvironment();
-        const store = loadStore(path, environment);
+        const store = loadStore(DEFAULT_LAYOUT_PATH);
         const { layout } = getDefaultLayout(store, environment.key);
         restoreLayout(layout.apps);
     }
 
-    restoreNamedLayout(layoutName, path = DEFAULT_LAYOUT_PATH) {
+    restoreNamedLayout(layoutName) {
         const environment = getCurrentEnvironment();
-        const store = loadStore(path, environment);
+        const store = loadStore(DEFAULT_LAYOUT_PATH);
         const layout = getNamedLayout(store, environment.key, layoutName);
         restoreLayout(layout.apps);
     }

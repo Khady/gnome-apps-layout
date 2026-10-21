@@ -16,7 +16,7 @@ export function saveStore(path, store) {
     GLib.file_set_contents(path, `${JSON.stringify(sortStore(store), null, 2)}\n`);
 }
 
-export function loadStore(path, currentEnvironment = null) {
+export function loadStore(path) {
     let contents;
     try {
         [, contents] = GLib.file_get_contents(path);
@@ -38,10 +38,6 @@ export function loadStore(path, currentEnvironment = null) {
 
     if (isVersionTwoStore(parsed)) {
         return parsed;
-    }
-
-    if (currentEnvironment && isLegacyLayout(parsed)) {
-        return migrateLegacyLayout(parsed, currentEnvironment);
     }
 
     throw new Error(`Layout file ${path} does not contain a valid Apps Layout store.`);
@@ -146,22 +142,6 @@ function isVersionTwoStore(value) {
         value.environments !== null &&
         !Array.isArray(value.environments)
     );
-}
-
-function isLegacyLayout(value) {
-    return (
-        typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value) &&
-        !("version" in value) &&
-        Object.values(value).every((entry) => typeof entry === "object" && entry !== null)
-    );
-}
-
-function migrateLegacyLayout(layout, environment) {
-    const store = createEmptyStore();
-    saveNamedLayout(store, environment, DEFAULT_LAYOUT_NAME, layout, true);
-    return store;
 }
 
 function sortStore(store) {

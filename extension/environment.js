@@ -1,8 +1,18 @@
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 
 export function getCurrentEnvironment() {
-    const entries = Main.layoutManager.monitors
-        .map((monitor, index) => normalizeMonitor(monitor, index))
+    const { monitors, primaryIndex } = Main.layoutManager;
+    const entries = monitors
+        .map((monitor) => ({
+            index: monitor.index,
+            name: `Monitor ${monitor.index + 1} (${monitor.width}x${monitor.height})`,
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            scale: monitor.geometry_scale,
+            primary: monitor.index === primaryIndex,
+        }))
         .sort((left, right) =>
             left.x - right.x ||
             left.y - right.y ||
@@ -13,6 +23,7 @@ export function getCurrentEnvironment() {
         throw new Error("No active monitors were detected.");
     }
 
+    // Saved layouts are keyed by this string, so its format must not change.
     const key = entries
         .map((entry) =>
             [
@@ -32,64 +43,5 @@ export function getCurrentEnvironment() {
     return {
         key,
         label,
-        monitors: entries,
     };
-}
-
-function normalizeMonitor(monitor, index) {
-    const geometry = getMonitorGeometry(index, monitor);
-    const scale = getMonitorScale(index, monitor);
-    const primaryMonitorIndex = Main.layoutManager.primaryIndex;
-
-    return {
-        index,
-        name: `Monitor ${index + 1} (${geometry.width}x${geometry.height})`,
-        x: geometry.x,
-        y: geometry.y,
-        width: geometry.width,
-        height: geometry.height,
-        scale,
-        primary: index === primaryMonitorIndex,
-    };
-}
-
-function getMonitorGeometry(index, fallbackMonitor) {
-    if (global.display && typeof global.display.get_monitor_geometry === "function") {
-        try {
-            const geometry = global.display.get_monitor_geometry(index);
-            if (geometry) {
-                return {
-                    x: geometry.x,
-                    y: geometry.y,
-                    width: geometry.width,
-                    height: geometry.height,
-                };
-            }
-        } catch (error) {
-            logError(error, `Apps Layout failed to read geometry for monitor ${index}`);
-        }
-    }
-
-    return {
-        x: fallbackMonitor.x,
-        y: fallbackMonitor.y,
-        width: fallbackMonitor.width,
-        height: fallbackMonitor.height,
-    };
-}
-
-function getMonitorScale(index, monitor) {
-    if (global.display && typeof global.display.get_monitor_scale === "function") {
-        try {
-            return global.display.get_monitor_scale(index);
-        } catch (error) {
-            logError(error, `Apps Layout failed to read scale for monitor ${index}`);
-        }
-    }
-
-    if (typeof monitor.scale === "number") {
-        return monitor.scale;
-    }
-
-    return 1;
 }
