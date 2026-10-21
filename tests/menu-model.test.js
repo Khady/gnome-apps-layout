@@ -84,3 +84,20 @@ test("describeLayoutEntry summarizes monitor, workspace and size", () => {
         "Monitor 2 · workspace 1 · fullscreen",
     );
 });
+
+test("buildMenuModel shows the automatic restore switch after Restore Default", () => {
+    const model = buildMenuModel({
+        environmentLabel: "Monitor 1",
+        layouts: ["default"],
+        defaultLayout: "default",
+        autoRestore: true,
+    });
+
+    const index = model.findIndex((item) => item.id === "restoreDefault");
+    assert.deepEqual(model[index + 1], {
+        type: "toggle",
+        id: "autoRestore",
+        label: "Restore on Screen Change",
+        checked: true,
+    });
+});

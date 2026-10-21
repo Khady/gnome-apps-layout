@@ -13,7 +13,7 @@
 - Layouts saved before fullscreen was tracked restore those windows as normal windows the size of the monitor. Capture them again to save them as fullscreen.
 - With dynamic workspaces, restoring to a workspace that does not exist yet creates it. GNOME Shell still removes workspaces that end up empty, so a window can land on a lower workspace than the saved one.
 - Layouts are grouped by the exact current monitor environment.
-- Layouts are stored in `~/.config/apps-layout/layout.json`, and the apps to launch in `~/.config/apps-layout/config.json`.
+- Layouts are stored in `~/.config/apps-layout/layout.json`, and settings such as the apps to launch in `~/.config/apps-layout/config.json`.
 
 ## Install
 
@@ -55,9 +55,18 @@ The panel icon is the primary UI. It shows:
 - `Capture As...`
 - `Add Focused Window To...`
 - `Restore Default`
+- `Restore on Screen Change`
 - a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size, maximize, or fullscreen state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
 
 The menu re-reads the monitors and the layout file every time it opens, so it always reflects the current environment.
+
+## Automatic restore
+
+When screens are plugged in or unplugged, GNOME moves the windows of a removed screen to the primary screen, keeping their size. When the screen comes back, GNOME only moves back the windows it remembers being on it, to the same relative position and with their current size. On Wayland it rarely remembers windows that an app, an extension such as Tactile, or this extension placed, so most windows stay where they were moved to.
+
+With `Restore on Screen Change` on (the default), Apps Layout restores the default layout of the new set of screens about 2 seconds after the screens stop changing. Nothing happens if no layout is saved for that set of screens or none of its apps are open. A monitor change that ends with the same screens as before, such as resuming from suspend, does not trigger a restore, so it never undoes an arrangement you made since. The switch is saved as `autoRestore` in `~/.config/apps-layout/config.json`.
+
+To set it up, capture a default layout once for each set of screens you use: arrange your windows while docked and use `Capture as Default`, then do the same with only the laptop screen.
 
 Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize and fullscreen state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
@@ -94,6 +103,7 @@ When debug mode is enabled, the journal also includes a `step` event for every s
 
 ```json
 {
+  "autoRestore": true,
   "launchApps": [
     "org.mozilla.firefox.desktop",
     "com.slack.Slack.desktop"

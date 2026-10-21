@@ -22,7 +22,14 @@ export function describeLayoutEntry(entry) {
     return parts.join(" · ");
 }
 
-export function buildMenuModel({ environmentLabel, layouts, defaultLayout, layoutApps = {}, error = null }) {
+export function buildMenuModel({
+    environmentLabel,
+    layouts,
+    defaultLayout,
+    layoutApps = {},
+    autoRestore = false,
+    error = null,
+}) {
     const model = [
         {
             type: "label",
@@ -59,6 +66,12 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout, layou
             id: "restoreDefault",
             label: "Restore Default",
             sensitive: Boolean(defaultLayout),
+        },
+        {
+            type: "toggle",
+            id: "autoRestore",
+            label: "Restore on Screen Change",
+            checked: autoRestore,
         },
         {
             type: "layouts",

@@ -1,8 +1,9 @@
+import GLib from "gi://GLib";
 import Shell from "gi://Shell";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 
-import { loadConfig, openConfigInEditor } from "./config.js";
+import { loadConfig, openConfigInEditor, setConfigValue } from "./config.js";
 import { getCurrentEnvironment } from "./environment.js";
 import {
     DEFAULT_LAYOUT_NAME,
@@ -26,8 +27,17 @@ import {
     restoreLayout,
 } from "./window-state.js";
 
+// Docks often connect their screens one after the other, and Mutter moves
+// windows off removed screens itself, so wait for things to settle.
+const AUTO_RESTORE_DELAY_MS = 2000;
+
 export default class AppsLayoutExtension extends Extension {
     enable() {
+        this._environmentKey = getEnvironmentKey();
+        this._environmentChanged = false;
+        this._autoRestoreSourceId = 0;
+        this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => this._onMonitorsChanged());
+
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
             launchApps: () => this.launchConfiguredApps(),
@@ -37,11 +47,17 @@ export default class AppsLayoutExtension extends Extension {
             captureFocusedToNamed: (layoutName) => this.captureFocusedWindowToNamedLayout(layoutName),
             restoreDefault: () => this.restoreDefaultLayout(),
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
+            setAutoRestore: (enabled) => setConfigValue("autoRestore", enabled),
         });
         Main.panel.addToStatusArea("apps-layout", this._indicator);
     }
 
     disable() {
+        Main.layoutManager.disconnect(this._monitorsChangedId);
+        if (this._autoRestoreSourceId) {
+            GLib.source_remove(this._autoRestoreSourceId);
+            this._autoRestoreSourceId = 0;
+        }
         cancelRestore();
 
         if (this._indicator) {
@@ -50,8 +66,72 @@ export default class AppsLayoutExtension extends Extension {
         }
     }
 
+    _onMonitorsChanged() {
+        // A restore still running was aimed at the previous screens.
+        cancelRestore();
+
+        // Unplugging and replugging within the delay still counts as a change.
+        if (getEnvironmentKey() !== this._environmentKey) {
+            this._environmentChanged = true;
+        }
+
+        if (this._autoRestoreSourceId) {
+            GLib.source_remove(this._autoRestoreSourceId);
+        }
+        this._autoRestoreSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, AUTO_RESTORE_DELAY_MS, () => {
+            this._autoRestoreSourceId = 0;
+            const changed = this._environmentChanged;
+            this._environmentKey = getEnvironmentKey();
+            this._environmentChanged = false;
+            // Resuming from suspend also reports a monitor change. Only a
+            // different set of screens should undo the current arrangement.
+            if (changed) {
+                this._autoRestore();
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _autoRestore() {
+        try {
+            if (!loadConfig().autoRestore) {
+                return;
+            }
+
+            const environment = getCurrentEnvironment();
+            const store = loadStore(DEFAULT_LAYOUT_PATH);
+            const layoutName = getDefaultLayoutName(store, environment.key);
+            if (!layoutName) {
+                console.log(`Apps Layout auto-restore: no layout saved for ${environment.label}`);
+                return;
+            }
+
+            const { apps } = getNamedLayout(store, environment.key, layoutName);
+            const openAppClasses = getOpenAppClasses();
+            if (!Object.keys(apps).some((appClass) => openAppClasses.has(appClass))) {
+                console.log(`Apps Layout auto-restore: none of the apps in ${layoutName} are open`);
+                return;
+            }
+
+            console.log(`Apps Layout auto-restore: restoring ${layoutName} for ${environment.label}`);
+            restoreLayout(apps);
+        } catch (error) {
+            logError(error, "Apps Layout auto-restore failed");
+            Main.notify("Apps Layout", `Automatic restore failed: ${error.message}`);
+        }
+    }
+
     getMenuState() {
         const environment = getCurrentEnvironment();
+
+        let autoRestore = false;
+        let configError = null;
+        try {
+            ({ autoRestore } = loadConfig());
+        } catch (error) {
+            logError(error, "Apps Layout failed to load the config file");
+            configError = error.message;
+        }
 
         let store;
         try {
@@ -63,6 +143,7 @@ export default class AppsLayoutExtension extends Extension {
                 layouts: [],
                 defaultLayout: null,
                 layoutApps: {},
+                autoRestore,
                 error: error.message,
             };
         }
@@ -87,7 +168,8 @@ export default class AppsLayoutExtension extends Extension {
             layouts,
             defaultLayout: getDefaultLayoutName(store, environment.key),
             layoutApps,
-            error: null,
+            autoRestore,
+            error: configError,
         };
     }
 
@@ -150,6 +232,15 @@ export default class AppsLayoutExtension extends Extension {
         const store = loadStore(DEFAULT_LAYOUT_PATH);
         const layout = getNamedLayout(store, environment.key, layoutName);
         restoreLayout(layout.apps);
+    }
+}
+
+function getEnvironmentKey() {
+    try {
+        return getCurrentEnvironment().key;
+    } catch {
+        // No active monitors, e.g. while the lid is closed.
+        return null;
     }
 }
 

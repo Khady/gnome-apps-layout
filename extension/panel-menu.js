@@ -51,6 +51,9 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 case "action":
                     this._addActionItem(item);
                     break;
+                case "toggle":
+                    this._addToggleItem(item);
+                    break;
                 case "layouts":
                     this._addLayoutsMenu(item.layouts);
                     break;
@@ -91,6 +94,18 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
         if (typeof item.sensitive === "boolean") {
             action.setSensitive(item.sensitive);
         }
+    }
+
+    _addToggleItem(item) {
+        const toggle = new PopupMenu.PopupSwitchMenuItem(item.label, item.checked);
+        toggle.connect("toggled", (_item, state) => {
+            switch (item.id) {
+                case "autoRestore":
+                    this._invoke(() => this._callbacks.setAutoRestore(state));
+                    break;
+            }
+        });
+        this.menu.addMenuItem(toggle);
     }
 
     _addLayoutsMenu(layouts) {
@@ -217,6 +232,7 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 layouts: [],
                 defaultLayout: null,
                 layoutApps: {},
+                autoRestore: false,
                 error: error.message ?? String(error),
             };
         }
