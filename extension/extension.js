@@ -1,6 +1,8 @@
 import Shell from "gi://Shell";
+import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 
+import { loadConfig, openConfigInEditor } from "./config.js";
 import { getCurrentEnvironment } from "./environment.js";
 import {
     DEFAULT_LAYOUT_NAME,
@@ -15,7 +17,7 @@ import {
     updateNamedLayoutApp,
 } from "./layout-store.js";
 import { describeLayoutEntry } from "./menu-model.js";
-import { AppsLayoutIndicator, addIndicator } from "./panel-menu.js";
+import { AppsLayoutIndicator } from "./panel-menu.js";
 import {
     cancelRestore,
     captureCurrentLayout,
@@ -24,27 +26,19 @@ import {
     restoreLayout,
 } from "./window-state.js";
 
-const LAUNCHER_APP_IDS = [
-    "cursor.desktop",
-    "org.gnome.Terminal.desktop",
-    "org.mozilla.firefox.desktop",
-    "com.slack.Slack.desktop",
-    "md.obsidian.Obsidian.desktop",
-];
-
 export default class AppsLayoutExtension extends Extension {
     enable() {
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
             launchApps: () => this.launchConfiguredApps(),
+            editConfig: () => openConfigInEditor(global.create_app_launch_context(global.get_current_time(), -1)),
             captureDefault: () => this.captureDefaultLayout(),
             captureNamed: (layoutName) => this.captureNamedLayout(layoutName),
             captureFocusedToNamed: (layoutName) => this.captureFocusedWindowToNamedLayout(layoutName),
             restoreDefault: () => this.restoreDefaultLayout(),
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
         });
-        addIndicator(this._indicator);
-        this._indicator.refresh();
+        Main.panel.addToStatusArea("apps-layout", this._indicator);
     }
 
     disable() {
@@ -98,11 +92,12 @@ export default class AppsLayoutExtension extends Extension {
     }
 
     launchConfiguredApps() {
+        const { launchApps } = loadConfig();
         const appSystem = Shell.AppSystem.get_default();
         const launchContext = global.create_app_launch_context(global.get_current_time(), -1);
         const failures = [];
 
-        for (const appId of LAUNCHER_APP_IDS) {
+        for (const appId of launchApps) {
             const app = appSystem.lookup_app(appId);
             if (!app) {
                 logError(new Error(`Unknown app ID: ${appId}`), "Apps Layout failed to launch configured app");

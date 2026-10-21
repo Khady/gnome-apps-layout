@@ -14,8 +14,8 @@ test("buildMenuModel starts with the environment and the launcher", () => {
     assert.equal(model[0].text, "Environment: Monitor 1 + Monitor 2 + Monitor 3");
 
     assert.deepEqual(
-        model.slice(2, 5).map((item) => item.type === "action" ? item.id : item.type),
-        ["launchApps", "separator", "restoreDefault"],
+        model.slice(2, 6).map((item) => item.type === "action" ? item.id : item.type),
+        ["launchApps", "editConfig", "separator", "restoreDefault"],
     );
 });
 

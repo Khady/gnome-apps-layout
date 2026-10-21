@@ -320,10 +320,6 @@ export async function runRestore({
     unmaximizeTimeoutMs = 500,
     verifyDelayMs = 100,
 }) {
-    if (!matches || matches.length === 0) {
-        return null;
-    }
-
     const restoreId = createRestoreId();
     const context = {
         restoreId,

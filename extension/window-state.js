@@ -4,10 +4,6 @@ import * as Main from "resource:///org/gnome/shell/ui/main.js";
 
 import { runRestore } from "./restore-engine.js";
 
-const RESTORE_POLL_INTERVAL_MS = 20;
-const RESTORE_STEP_TIMEOUT_MS = 1500;
-const RESTORE_UNMAXIMIZE_TIMEOUT_MS = 500;
-const RESTORE_VERIFY_DELAY_MS = 100;
 const RESTORE_TOLERANCE_PX = 16;
 const RESTORE_DEBUG_FLAG_PATH = GLib.build_filenamev([
     GLib.get_user_config_dir(),
@@ -278,10 +274,6 @@ export function restoreLayout(layout) {
         createRestoreId,
         debug,
         tolerancePx: RESTORE_TOLERANCE_PX,
-        pollIntervalMs: RESTORE_POLL_INTERVAL_MS,
-        stepTimeoutMs: RESTORE_STEP_TIMEOUT_MS,
-        unmaximizeTimeoutMs: RESTORE_UNMAXIMIZE_TIMEOUT_MS,
-        verifyDelayMs: RESTORE_VERIFY_DELAY_MS,
     })
         .catch((error) => logError(error, "Apps Layout restore failed"))
         .finally(() => {

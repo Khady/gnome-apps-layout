@@ -13,7 +13,7 @@
 - Layouts saved before fullscreen was tracked restore those windows as normal windows the size of the monitor. Capture them again to save them as fullscreen.
 - With dynamic workspaces, restoring to a workspace that does not exist yet creates it. GNOME Shell still removes workspaces that end up empty, so a window can land on a lower workspace than the saved one.
 - Layouts are grouped by the exact current monitor environment.
-- Layouts are stored in `~/.config/apps-layout/layout.json`.
+- Layouts are stored in `~/.config/apps-layout/layout.json`, and the apps to launch in `~/.config/apps-layout/config.json`.
 
 ## Install
 
@@ -50,6 +50,7 @@ The panel icon is the primary UI. It shows:
 
 - the current monitor environment
 - `Launch Apps`
+- `Edit Apps to Launch…`
 - `Capture as Default`
 - `Capture As...`
 - `Add Focused Window To...`
@@ -89,13 +90,18 @@ rm -f ~/.config/apps-layout/debug-restore
 
 When debug mode is enabled, the journal also includes a `step` event for every step of every window (`clear-fullscreen`, `clear-maximize`, `geometry`, `maximize`, `fullscreen`, or `move-to-monitor` for windows that stay maximized or become fullscreen), with whether it settled, how long it took, and the window state at that point.
 
-`Launch Apps` currently launches a fixed set of apps:
+`Launch Apps` launches the apps listed in `~/.config/apps-layout/config.json`, by desktop file ID:
 
-- Cursor
-- GNOME Terminal
-- Firefox
-- Slack
-- Obsidian
+```json
+{
+  "launchApps": [
+    "org.mozilla.firefox.desktop",
+    "com.slack.Slack.desktop"
+  ]
+}
+```
+
+`Edit Apps to Launch…` opens that file in your default text editor, creating it first with the built-in list (Cursor, GNOME Terminal, Firefox, Slack, Obsidian) if it does not exist. Desktop file IDs are the file names in `/usr/share/applications`, `~/.local/share/applications`, or `/var/lib/flatpak/exports/share/applications`. Apps that cannot be found are listed in a notification.
 
 ## Tests
 

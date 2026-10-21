@@ -47,6 +47,11 @@ export function buildMenuModel({ environmentLabel, layouts, defaultLayout, layou
             label: "Launch Apps",
         },
         {
+            type: "action",
+            id: "editConfig",
+            label: "Edit Apps to Launch…",
+        },
+        {
             type: "separator",
         },
         {

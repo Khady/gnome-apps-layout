@@ -13,7 +13,7 @@ export function saveStore(path, store) {
     const directory = GLib.path_get_dirname(path);
     GLib.mkdir_with_parents(directory, 0o755);
 
-    GLib.file_set_contents(path, `${JSON.stringify(sortStore(store), null, 2)}\n`);
+    GLib.file_set_contents(path, `${JSON.stringify(store, null, 2)}\n`);
 }
 
 export function loadStore(path) {
@@ -142,37 +142,4 @@ function isVersionTwoStore(value) {
         value.environments !== null &&
         !Array.isArray(value.environments)
     );
-}
-
-function sortStore(store) {
-    const sortedEnvironments = {};
-    for (const environmentKey of Object.keys(store.environments).sort((left, right) => left.localeCompare(right))) {
-        const environment = store.environments[environmentKey];
-        const sortedLayouts = {};
-        for (const layoutName of Object.keys(environment.layouts).sort((left, right) => left.localeCompare(right))) {
-            sortedLayouts[layoutName] = {
-                updatedAt: environment.layouts[layoutName].updatedAt,
-                apps: sortApps(environment.layouts[layoutName].apps),
-            };
-        }
-
-        sortedEnvironments[environmentKey] = {
-            label: environment.label,
-            defaultLayout: environment.defaultLayout,
-            layouts: sortedLayouts,
-        };
-    }
-
-    return {
-        version: STORE_VERSION,
-        environments: sortedEnvironments,
-    };
-}
-
-function sortApps(apps) {
-    const sortedApps = {};
-    for (const appClass of Object.keys(apps).sort((left, right) => left.localeCompare(right))) {
-        sortedApps[appClass] = apps[appClass];
-    }
-    return sortedApps;
 }
