@@ -101,3 +101,18 @@ test("buildMenuModel shows the automatic restore switch after Restore Default", 
         checked: true,
     });
 });
+
+test("buildMenuModel offers to align the focused app's windows after the layouts", () => {
+    const model = buildMenuModel({
+        environmentLabel: "Monitor 1",
+        layouts: [],
+        defaultLayout: null,
+    });
+
+    const index = model.findIndex((item) => item.type === "layouts");
+    assert.deepEqual(model[index + 1], {
+        type: "action",
+        id: "alignFocusedApp",
+        label: "Align Windows of Focused App",
+    });
+});

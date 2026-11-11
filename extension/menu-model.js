@@ -82,6 +82,11 @@ export function buildMenuModel({
             })),
         },
         {
+            type: "action",
+            id: "alignFocusedApp",
+            label: "Align Windows of Focused App",
+        },
+        {
             type: "separator",
         },
         {

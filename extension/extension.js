@@ -59,6 +59,7 @@ export default class AppsLayoutExtension extends Extension {
             captureFocusedToNamed: (layoutName) => this.captureFocusedWindowToNamedLayout(layoutName),
             restoreDefault: () => this.restoreDefaultLayout(),
             restoreNamed: (layoutName) => this.restoreNamedLayout(layoutName),
+            alignFocusedApp: () => this.alignFocusedAppWindows(),
             setSetting: (key, value) => setConfigValue(key, value),
         });
         Main.panel.addToStatusArea("apps-layout", this._indicator);
@@ -202,6 +203,13 @@ export default class AppsLayoutExtension extends Extension {
         const store = loadStore(DEFAULT_LAYOUT_PATH);
         const layout = getNamedLayout(store, environment.key, layoutName);
         restoreOpenWindows(layout.apps);
+    }
+
+    // Gives every window of the focused app the focused window's state,
+    // without saving anything to the layout file.
+    alignFocusedAppWindows() {
+        const { appClass, entry } = captureFocusedWindow();
+        restoreLayout({ [appClass]: entry });
     }
 }
 

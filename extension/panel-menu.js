@@ -88,6 +88,9 @@ export class AppsLayoutIndicator extends PanelMenu.Button {
                 case "captureDefault":
                     this._invoke(() => this._callbacks.captureDefault());
                     break;
+                case "alignFocusedApp":
+                    this._invoke(() => this._callbacks.alignFocusedApp());
+                    break;
             }
         });
 

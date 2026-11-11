@@ -57,6 +57,7 @@ The panel icon is the primary UI. It shows:
 - `Restore Default`
 - `Restore on Screen Change`
 - a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size, maximize, or fullscreen state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
+- `Align Windows of Focused App`
 
 The menu re-reads the monitors and the layout file every time it opens, so it always reflects the current environment.
 
@@ -67,6 +68,8 @@ When screens are plugged in or unplugged, GNOME moves the windows of a removed s
 With `Restore on Screen Change` on (the default), Apps Layout restores the default layout of the new set of screens about 2 seconds after the screens stop changing. Nothing happens if no layout is saved for that set of screens or none of its apps are open. A monitor change that ends with the same screens as before, such as resuming from suspend, does not trigger a restore, so it never undoes an arrangement you made since. The switch is saved as `autoRestore` in `~/.config/apps-layout/config.json`.
 
 To set it up, capture a default layout once for each set of screens you use: arrange your windows while docked and use `Capture as Default`, then do the same with only the laptop screen.
+
+Use `Align Windows of Focused App` to give every window of the focused app the focused window's monitor, workspace, geometry, and maximize and fullscreen state, so they all overlap exactly. GNOME Shell has no built-in way to do this. It saves nothing to the layout file.
 
 Use `Add Focused Window To...` to update only the focused app's saved position in the default or another existing layout. The captured entry includes its geometry, monitor, workspace, and maximize and fullscreen state. Layouts match by app class, so restoring it still applies that state to every open window from the same app.
 
