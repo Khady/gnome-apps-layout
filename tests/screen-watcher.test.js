@@ -82,14 +82,53 @@ test("ScreenChangeWatcher reports unplugging and replugging within the delay", (
     assert.equal(harness.changes, 1);
 });
 
-test("ScreenChangeWatcher stops waiting once destroyed", () => {
+test("ScreenChangeWatcher stops waiting once stopped", () => {
     const harness = createWatcher("laptop");
 
     harness.key = "docked";
     harness.watcher.notify();
-    harness.watcher.destroy();
+    harness.watcher.stop();
     harness.advance(2000);
 
     assert.equal(harness.changes, 0);
     assert.equal(harness.pendingTimers, 0);
+});
+
+test("ScreenChangeWatcher reports screens that changed while it was stopped", () => {
+    const harness = createWatcher("docked");
+
+    // A locked session stops the watcher, and it hears of no monitor change
+    // until the unlock.
+    harness.watcher.stop();
+    harness.key = "laptop";
+    harness.advance(60000);
+    assert.equal(harness.changes, 0);
+
+    harness.watcher.notify();
+    harness.advance(2000);
+    assert.equal(harness.changes, 1);
+});
+
+test("ScreenChangeWatcher keeps a change that was still settling when stopped", () => {
+    const harness = createWatcher("docked");
+
+    harness.key = "laptop";
+    harness.watcher.notify();
+    harness.advance(500);
+    harness.watcher.stop();
+    harness.key = "docked";
+
+    harness.watcher.notify();
+    harness.advance(2000);
+    assert.equal(harness.changes, 1);
+});
+
+test("ScreenChangeWatcher reports nothing when the screens are the same after a stop", () => {
+    const harness = createWatcher("docked");
+
+    harness.watcher.stop();
+    harness.watcher.notify();
+    harness.advance(2000);
+
+    assert.equal(harness.changes, 0);
 });

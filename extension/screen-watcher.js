@@ -4,6 +4,9 @@
  * between. Unplugging and quickly replugging still counts as a change, but a
  * monitor change that leaves the same screens, such as resuming from suspend,
  * does not.
+ *
+ * `stop()` only cancels the wait. The watcher keeps what it knows, so the next
+ * `notify()` also reports a change it was not told about in the meantime.
  */
 export class ScreenChangeWatcher {
     constructor({ getKey, onChanged, delayMs, setTimer, clearTimer }) {
@@ -17,17 +20,17 @@ export class ScreenChangeWatcher {
         this._timer = null;
     }
 
-    /** Call on every monitor change. */
+    /** Call on every monitor change, and to catch up after `stop()`. */
     notify() {
         if (this._getKey() !== this._settledKey) {
             this._changed = true;
         }
 
-        this.destroy();
+        this.stop();
         this._timer = this._setTimer(() => this._settle(), this._delayMs);
     }
 
-    destroy() {
+    stop() {
         if (this._timer !== null) {
             this._clearTimer(this._timer);
             this._timer = null;

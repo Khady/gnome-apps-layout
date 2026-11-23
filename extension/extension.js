@@ -34,7 +34,10 @@ const AUTO_RESTORE_DELAY_MS = 2000;
 
 export default class AppsLayoutExtension extends Extension {
     enable() {
-        this._screenWatcher = new ScreenChangeWatcher({
+        // GNOME Shell disables extensions while the session is locked. The
+        // watcher outlives that, so that it notices on unlock that the screens
+        // changed in the meantime.
+        this._screenWatcher ??= new ScreenChangeWatcher({
             getKey: getEnvironmentKey,
             onChanged: () => this._autoRestore(),
             delayMs: AUTO_RESTORE_DELAY_MS,
@@ -49,6 +52,8 @@ export default class AppsLayoutExtension extends Extension {
             cancelRestore();
             this._screenWatcher.notify();
         });
+        // Catch up on a change made while disabled.
+        this._screenWatcher.notify();
 
         this._indicator = new AppsLayoutIndicator({
             getMenuState: () => this.getMenuState(),
@@ -67,8 +72,8 @@ export default class AppsLayoutExtension extends Extension {
 
     disable() {
         Main.layoutManager.disconnect(this._monitorsChangedId);
-        this._screenWatcher.destroy();
-        this._screenWatcher = null;
+        // Kept for the next enable().
+        this._screenWatcher.stop();
         cancelRestore();
 
         if (this._indicator) {
