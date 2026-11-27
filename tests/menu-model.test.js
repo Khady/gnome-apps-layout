@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { buildMenuModel, describeLayoutEntry } from "../extension/menu-model.js";
 
-test("buildMenuModel starts with the environment and the launcher", () => {
+test("buildMenuModel orders the sections restore, capture, launch", () => {
     const model = buildMenuModel({
         environmentLabel: "Monitor 1 + Monitor 2 + Monitor 3",
         layouts: ["default", "work"],
@@ -14,8 +14,21 @@ test("buildMenuModel starts with the environment and the launcher", () => {
     assert.equal(model[0].text, "Environment: Monitor 1 + Monitor 2 + Monitor 3");
 
     assert.deepEqual(
-        model.slice(2, 6).map((item) => item.type === "action" ? item.id : item.type),
-        ["launchApps", "editConfig", "separator", "restoreDefault"],
+        model.slice(1).map((item) => item.id ?? item.type),
+        [
+            "separator",
+            "restoreDefault",
+            "autoRestore",
+            "layouts",
+            "alignFocusedApp",
+            "separator",
+            "captureDefault",
+            "captureAs",
+            "captureFocusedWindow",
+            "separator",
+            "launchApps",
+            "editConfig",
+        ],
     );
 });
 

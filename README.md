@@ -49,15 +49,15 @@ If the extension is discovered but a newly added menu item or code path does not
 The panel icon is the primary UI. It shows:
 
 - the current monitor environment
-- `Launch Apps`
-- `Edit Apps to Launch…`
-- `Capture as Default`
-- `Capture As...`
-- `Add Focused Window To...`
 - `Restore Default`
 - `Restore on Screen Change`
 - a `Layouts` submenu for named layouts in the current environment, listing the apps saved in each layout with their monitor, workspace, and size, maximize, or fullscreen state. A filled dot marks apps that currently have an open window, which are the ones a restore would move.
 - `Align Windows of Focused App`
+- `Capture as Default`
+- `Capture As...`
+- `Add Focused Window To...`
+- `Launch Apps`
+- `Edit Apps to Launch…`
 
 The menu re-reads the monitors and the layout file every time it opens, so it always reflects the current environment.
 

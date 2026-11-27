@@ -50,19 +50,6 @@ export function buildMenuModel({
         },
         {
             type: "action",
-            id: "launchApps",
-            label: "Launch Apps",
-        },
-        {
-            type: "action",
-            id: "editConfig",
-            label: "Edit Apps to Launch…",
-        },
-        {
-            type: "separator",
-        },
-        {
-            type: "action",
             id: "restoreDefault",
             label: "Restore Default",
             sensitive: Boolean(defaultLayout),
@@ -101,6 +88,19 @@ export function buildMenuModel({
             type: "captureFocusedWindow",
             layouts,
             defaultLayout,
+        },
+        {
+            type: "separator",
+        },
+        {
+            type: "action",
+            id: "launchApps",
+            label: "Launch Apps",
+        },
+        {
+            type: "action",
+            id: "editConfig",
+            label: "Edit Apps to Launch…",
         },
     );
 
